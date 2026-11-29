@@ -170,8 +170,16 @@ main.on('web-contents-created', (event, contents) => {
         emitRemoteEvent('log', `Prevented new window: ${e.url}`);
         return { action: 'deny' };
     });
+    contents.on('will-attach-webview', (e) => {
+        e.preventDefault();
+    });
+    contents.on('will-redirect', (e, url) => {
+        if (url !== htmlPath) {
+            e.preventDefault();
+        }
+    });
     contents.on('will-navigate', (e, url) => {
-        if (!url.startsWith('https://beta.keeweb.info/') && !url.startsWith(htmlPath)) {
+        if (url !== htmlPath) {
             e.preventDefault();
             logger.warn(`Prevented navigation: ${url}`);
         }
