@@ -54,12 +54,13 @@ du code passe leurs contrôles.
 
 ## Ce qui est décidé, proposé, ouvert
 
-- Décidé (epic #6) : natif Rust, pas d'Electron/WebView/serveur HTTP local, pas de
+- Décidé (epic #6) : natif Rust, pas d'Electron ni de serveur HTTP local, pas de
   télémétrie, pas de client web, extension Chrome MV3 en TypeScript, sauvegardes de
   snapshots déjà chiffrés.
-- Proposé, à valider par Chris (ADR 0001) : `egui`/`eframe` comme interface, crate
-  `keepass` pour le format, cibles Linux/macOS/Windows, NAS local en premier pour les
-  sauvegardes.
+- Décidé par Chris le 2026-11-30 : coquille **Tauri 2** (interface web TypeScript dans
+  la WebView système, backend Rust) à la place de l'interface native `egui`.
+- Proposé, à valider : crate `keepass` pour le format, cibles Linux/macOS/Windows, NAS
+  local en premier pour les sauvegardes, framework du frontend Tauri.
 - Ouvert : modèle exact de l'appairage extension ↔ application, rétention par défaut
   des sauvegardes, politique de mise à jour, et le niveau de compatibilité KDBX 3.1
   attendu.

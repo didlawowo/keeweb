@@ -38,20 +38,32 @@ Risques et parades :
 - Pas d'audit de sécurité public de la crate : à traiter en P7 (SBOM, `cargo-deny`,
   fuzzing du parseur en P7/P9).
 
-## Interface native
+## Coquille d'application
 
-| Crate | Version | Publiée | Licence | Téléchargements | MSRV |
-|---|---|---|---|---|---|
-| `egui` / `eframe` | 0.37.0 | 2026-10-15 | MIT OR Apache-2.0 | ≈34 M / ≈27 M | 1.95 |
-| `iced` | 0.14.0 | 2025-12-07 | MIT | ≈3,6 M | 1.88 |
+| Crate / paquet | Version | Publiée | Licence | MSRV |
+|---|---|---|---|---|
+| `tauri` | 2.13.0 | 2026-11-28 | Apache-2.0 OR MIT | 1.92 |
+| `tauri-build` | 2.x (aligné sur `tauri`) | — | Apache-2.0 OR MIT | 1.92 |
+| `@tauri-apps/api` | 2.13.0 | — | Apache-2.0 OR MIT | — |
 
-`egui` est un mode immédiat, rendu GPU, sans WebView : il colle au besoin (fenêtre
-unique, formulaires, recherche, listes) et réduit la surface (pas de DOM, pas de
-JavaScript). `iced` est une architecture Elm plus structurée, avec une MSRV plus basse.
+**Décision Chris (2026-11-30) : Tauri 2** plutôt qu'une interface native `egui`.
+L'interface est une application web TypeScript rendue dans la WebView système, le
+backend reste Rust. Bénéfices : composants et outillage web maîtrisés, itération rapide,
+paquet plus léger qu'Electron (pas de Chromium embarqué). Contreparties, à traiter comme
+des exigences et non des options : surface WebView (XSS, contenu distant), dépendance à
+la WebView du système et à ses mises à jour, permissions Tauri 2 à déclarer une par une,
+CSP stricte, `devtools` coupés en release.
 
-**Recommandation : `egui`/`eframe`**, avec un point de revue en fin de P2 : accessibilité,
-comportement des champs de saisie (IMEs, presse-papiers), rendu sur les trois OS. Si l'un
-de ces points bloque, `iced` est l'alternative prévue, sans changer les autres crates.
+Conséquences pratiques : la CI Linux doit installer `libwebkit2gtk-4.1-dev`,
+`librsvg2-dev` et `patchelf` ; la MSRV passe à 1.92 ; l'interface ne reçoit jamais un
+secret sans passer par une commande Tauri typée.
+
+Le framework du frontend reste ouvert (TypeScript sans framework, ou Svelte pour limiter
+le paquet) : tranché en P2, sans effet sur les autres crates.
+
+Pour mémoire, l'étude initiale recommandait `egui` 0.37 (MIT/Apache, MSRV 1.95),
+alternative écartée par la décision ci-dessus mais qui reste la solution de repli si la
+WebView s'avère bloquante sur une cible.
 
 ## Mémoire et secrets
 
