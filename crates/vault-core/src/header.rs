@@ -269,8 +269,9 @@ pub fn inspect_header(bytes: &[u8], limits: &ReadLimits) -> Result<Header, ReadE
             }
             (4, 12) => inspect_custom_data(value)?,
             (_, 0) => {
-                // keepass and kdbxweb also emit a zero-length end marker.
-                if (!value.is_empty() && value != b"\r\n\r\n") || !kdf_seen {
+                // keepass emits an empty marker; kdbxweb 2.0.4 emits 0x000d0ad0a
+                // (big endian: 00 d0 ad 0a). The marker length is bounded above.
+                if (!value.is_empty() && value.len() != 4) || !kdf_seen {
                     return Err(ReadError::MalformedHeader);
                 }
                 break;
