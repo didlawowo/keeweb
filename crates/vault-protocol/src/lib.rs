@@ -1,12 +1,14 @@
 //! Typed v1 protocol boundary, shared by local IPC and Native Messaging.
 //!
-//! This module does not yet decode or encode JSON. In particular, constructing
-//! a typed request is not a substitute for validating an untrusted JSON frame.
 //! Transport I/O, authentication, consent and origin policy belong to callers.
 
 #![forbid(unsafe_code)]
 
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+
+mod wire;
+pub use wire::{decode_request, decode_response, encode_request, encode_response};
 
 pub const VERSION: u32 = 1;
 pub const IPC_MAX_BYTES: usize = 1024 * 1024;
@@ -16,19 +18,31 @@ pub const ORIGIN_MAX_BYTES: usize = 2048;
 pub const ENTRY_ID_MAX_BYTES: usize = 128;
 pub const RESPONSE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum ErrorCode {
+    #[serde(rename = "E_BAD_VERSION")]
     BadVersion,
+    #[serde(rename = "E_UNAUTHENTICATED")]
     Unauthenticated,
+    #[serde(rename = "E_APP_DOWN")]
     AppDown,
+    #[serde(rename = "E_LOCKED")]
     Locked,
+    #[serde(rename = "E_CONSENT_REQUIRED")]
     ConsentRequired,
+    #[serde(rename = "E_DENIED")]
     Denied,
+    #[serde(rename = "E_NOT_FOUND")]
     NotFound,
+    #[serde(rename = "E_INVALID")]
     Invalid,
+    #[serde(rename = "E_TOO_LARGE")]
     TooLarge,
+    #[serde(rename = "E_RATE_LIMITED")]
     RateLimited,
+    #[serde(rename = "E_TIMEOUT")]
     Timeout,
+    #[serde(rename = "E_INTERNAL")]
     Internal,
 }
 
@@ -107,13 +121,15 @@ impl FrameKind {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum VaultState {
     Locked,
     Unlocked,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Client {
     Extension,
 }
@@ -178,6 +194,13 @@ pub struct RequestIds {
 }
 
 impl RequestIds {
+    /// Validate a frame and reserve its ID before dispatching it.
+    pub fn decode(&mut self, kind: FrameKind, bytes: &[u8]) -> Result<Request, ErrorCode> {
+        let request = decode_request(kind, bytes)?;
+        self.accept(&request)?;
+        Ok(request)
+    }
+
     pub fn accept(&mut self, request: &Request) -> Result<(), ErrorCode> {
         request.validate()?;
         if self.seen.insert(request.id.clone()) {
@@ -194,6 +217,8 @@ pub struct Response {
     pub outcome: Result<ResponsePayload, ErrorCode>,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct EntrySummary {
     pub id: String,
     pub title: String,
