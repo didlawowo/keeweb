@@ -1,0 +1,65 @@
+{
+  "_comment": "Contrôles des jets du harnais LLM (didlawowo/llm-harness), calqués sur le Taskfile. Le worktree du jet est neuf : npm ci précède les contrôles (package-lock.json versionné). L'acceptation écrit un rapport JUnit : le harnais ne juge une commande autre que pytest que sur un rapport.",
+  "draft_checks": [
+    {
+      "paths": [
+        "src/",
+        "tests/",
+        "*.ts",
+        "package.json",
+        "package-lock.json",
+        "tsconfig*.json"
+      ],
+      "commands": [
+        [
+          "npm",
+          "ci",
+          "--no-audit",
+          "--no-fund"
+        ],
+        [
+          "npm",
+          "run",
+          "typecheck"
+        ],
+        [
+          "npm",
+          "test"
+        ]
+      ]
+    }
+  ],
+  "acceptance_command": [
+    "sh",
+    "-c",
+    "npm ci --no-audit --no-fund >/dev/null && npx vitest run \"$1\" --reporter=junit --outputFile=\"$2\"",
+    "acceptation",
+    "{fichier}",
+    "{rapport}"
+  ],
+  "publish_checks": [
+    [
+      "npm",
+      "ci",
+      "--no-audit",
+      "--no-fund"
+    ],
+    [
+      "task",
+      "fmt:check"
+    ],
+    [
+      "task",
+      "lint"
+    ],
+    [
+      "task",
+      "typecheck"
+    ],
+    [
+      "task",
+      "test"
+    ]
+  ],
+  "acceptance_report": "junit"
+}

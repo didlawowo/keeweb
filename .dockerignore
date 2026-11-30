@@ -1,0 +1,12 @@
+.git
+.github
+.venv
+.envrc
+.env
+node_modules
+target
+dist
+coverage
+docs
+tests
+*.md

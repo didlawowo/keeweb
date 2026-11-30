@@ -1,0 +1,2 @@
+# Copier en .envrc, qui reste hors Git, puis renseigner les valeurs.
+export TZ=Europe/Paris

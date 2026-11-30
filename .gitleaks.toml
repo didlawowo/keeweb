@@ -1,0 +1,13 @@
+title = "keeweb"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Faux positifs connus"
+paths = [
+  '''\.envrc\.example$''',
+  '''(uv\.lock|package-lock\.json|Cargo\.lock|go\.sum)$''',
+  # Baseline detect-secrets : ses hashed_secret déclenchent generic-api-key.
+  '''(^|/)\.secrets\.baseline$''',
+]

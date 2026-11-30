@@ -1,0 +1,94 @@
+version: '3'
+
+vars:
+  APP_NAME: keeweb
+  IMAGE: oci-storage.dc-tech.work/{{.APP_NAME}}
+  VERSION:
+    sh: git describe --tags --always 2>/dev/null || echo dev
+
+tasks:
+  default:
+    desc: Afficher les tâches disponibles
+    cmds: [task --list]
+    silent: true
+
+  install:
+    desc: Installer les dépendances
+    cmds: [npm install]
+
+  run-dev:
+    desc: Compiler puis lancer le service
+    cmds: [npm run dev]
+
+  build:
+    desc: Compiler l'application
+    cmds: [npm run build]
+
+  fmt:
+    desc: Formater le code
+    cmds: [npm run fmt]
+
+  fmt:check:
+    desc: Vérifier le formatage
+    cmds: [npm run fmt:check]
+
+  lint:
+    desc: Linter le code
+    cmds: [npm run lint]
+
+  lint:fix:
+    desc: Corriger le lint automatiquement
+    cmds: [npm run lint:fix]
+
+  typecheck:
+    desc: Vérifier les types
+    cmds: [npm run typecheck]
+
+  test:
+    desc: Lancer les tests
+    cmds: [npm test]
+
+  test:coverage:
+    desc: Lancer les tests avec couverture
+    cmds: [npm run test:coverage]
+
+  security:deps:
+    desc: Scanner les dépendances
+    cmds: [npm audit --audit-level=high]
+
+  security:secrets:
+    desc: Détecter les secrets en clair
+    cmds:
+      - gitleaks detect --source . --no-git --redact
+
+  security:image:
+    desc: Scanner l'image publiée
+    cmds:
+      - trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 {{.IMAGE}}:{{.VERSION}}
+
+  security:
+    desc: Scan complet (dépendances, code, image, secrets)
+    cmds:
+      - task: security:deps
+      - task: security:image
+      - task: security:secrets
+
+  docker:build:
+    desc: Construire l'image multi-architecture
+    cmds:
+      - docker buildx build --platform linux/amd64,linux/arm64 -t {{.IMAGE}}:{{.VERSION}} .
+
+  ci:
+    desc: Pipeline complet (format, lint, types, tests, sécurité, build)
+    cmds:
+      - task: fmt:check
+      - task: lint
+      - task: typecheck
+      - task: test
+      - task: security:deps
+      - task: build
+
+  clean:
+    desc: Nettoyer les artefacts
+    cmds:
+      - rm -rf dist coverage
