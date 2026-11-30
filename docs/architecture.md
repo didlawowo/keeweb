@@ -27,7 +27,7 @@ Le chiffrement, le format KDBX et les primitives cryptographiques viennent du pa
 ## Frontières
 
 - `app/` ne dépend jamais de `desktop/` : la détection de l'hôte passe par
-  `app/scripts/comp/launcher.js` et les fonctionnalités optionnelles.
+  `app/scripts/comp/launcher/index.js` et les fonctionnalités optionnelles.
 - `desktop/` charge le build de `app/` ; il ne réimplémente pas l'interface.
 - Chaque fournisseur de stockage étend `app/scripts/storage/storage-base.js` et
   s'enregistre dans `app/scripts/storage/index.js` ; l'interface ne connaît que
