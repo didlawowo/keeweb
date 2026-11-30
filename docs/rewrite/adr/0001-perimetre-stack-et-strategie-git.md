@@ -31,9 +31,12 @@ stocker de secret dans le navigateur.
    TypeScript hors workspace. Les frontières sont décrites dans
    [architecture.md](../architecture.md).
 
-3. **Interface native `egui`/`eframe`.** Pas d'Electron, pas de WebView, pas de HTML
-   embarqué, pas de serveur HTTP local. `iced` reste l'alternative si `egui` montre une
-   limite rédhibitoire en P2 (accessibilité, champs de saisie, rendu).
+3. **Coquille Tauri 2, interface web embarquée.** Le backend est Rust ; l'interface est
+   une application web (TypeScript) rendue dans la WebView système par Tauri 2.13
+   (Apache-2.0 OR MIT, MSRV 1.92). Pas d'Electron, pas de serveur HTTP local, aucun
+   contenu distant. Décision de Chris du 2026-11-30, qui remplace l'interface native
+   `egui` proposée dans la première version de cet ADR : le WebView est donc assumé,
+   avec les contreparties listées plus bas.
 
 4. **Format KDBX délégué à la crate `keepass`** (licence MIT, projet `sseemayer/keepass-rs`),
    sur laquelle nous contribuons plutôt que de forker. Aucune primitive cryptographique
@@ -55,9 +58,12 @@ stocker de secret dans le navigateur.
 
 ## Alternatives écartées
 
-- **Réutiliser l'interface web dans une coquille Tauri.** Le plus rapide, mais conserve
-  la surface d'attaque web (HTML, JS, CSP, plugins, service worker) et un WebView
-  système, alors que l'epic demande explicitement l'absence d'Electron/WebView.
+- **Réutiliser l'interface web de KeeWeb telle quelle dans Tauri.** Écarté : la refonte
+  de l'interface reste à faire, on ne porte ni les plugins, ni les thèmes, ni le service
+  worker de l'ancienne application.
+- **Interface native `egui`/`eframe`.** Première proposition de cet ADR, remplacée par la
+  décision de Chris du 2026-11-30 en faveur de Tauri : l'interface web réutilise des
+  compétences et des composants déjà maîtrisés, au prix d'une WebView.
 - **Tout en Rust avec une UI web compilée en WASM.** Même problème de surface, plus un
   pont WASM à sécuriser.
 - **Réécrire le format KDBX nous-mêmes.** Écarté sans discussion : primitives maison
@@ -67,8 +73,15 @@ stocker de secret dans le navigateur.
 
 ## Conséquences
 
-- La MSRV est dictée par la crate la plus exigeante (`egui` 0.37 : 1.95, `keepass` 0.18 :
+- La MSRV est dictée par la crate la plus exigeante (`tauri` 2.13 : 1.92, `keepass` 0.18 :
   1.89). Elle est fixée en P1 et vérifiée en CI.
+- Tauri impose la WebView système : la surface d'attaque grandit (XSS dans l'interface,
+  contenu distant, WebView non corrigée par nous). Les contreparties sont obligatoires :
+  CSP stricte, aucun contenu distant, `devtools` désactivés en release, capabilities
+  Tauri minimales, et aucune donnée utilisateur rendue en HTML brut.
+- La CI du workspace doit installer les dépendances système de Tauri (Linux :
+  `libwebkit2gtk-4.1-dev`, `librsvg2-dev`, `patchelf`) ; le runner interne doit pouvoir
+  les installer, sinon le lot T4 le signale au lieu d'affaiblir le contrôle.
 - L'écriture KDBX 4.1 dépend d'une fonctionnalité expérimentale : P1 doit prouver un
   round-trip sans perte avec KeePassXC avant que P2 ne construise dessus. Si la crate ne
   suffit pas, l'écriture est isolée derrière un trait de `vault-core` pour être remplacée
@@ -84,6 +97,7 @@ stocker de secret dans le navigateur.
 
 ## Points de validation attendus de Chris
 
-- `egui`/`eframe` comme interface (ou `iced`).
+- Framework du frontend Tauri (proposition : TypeScript sans framework, ou Svelte pour
+  limiter le paquet et la surface).
 - Cibles de la première release : Linux seul, ou Linux + macOS + Windows dès P8.
 - Destination par défaut des sauvegardes : disque local, NAS monté, ou les deux.

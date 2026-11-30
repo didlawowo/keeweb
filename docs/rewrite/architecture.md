@@ -6,11 +6,13 @@ l'epic [#6](https://github.com/didlawowo/keeweb/issues/6).
 ## Vue d'ensemble
 
 ```
-desktop (egui/eframe)
+desktop (Tauri 2 : backend Rust + WebView système)
+ ├─ ui/               interface TypeScript (aucun accès direct aux fichiers)
+ ├─ src-tauri/        commandes Tauri, orchestration, socket local
  ├─ vault-core        modèle et format KDBX
  ├─ vault-storage     accès fichier, écriture atomique
  ├─ vault-backup      snapshots, rétention, vérification
- ├─ vault-security    secrets, appairage, permissions, presse-papiers
+ ├─ vault-security    secrets, appairage, permissions
  └─ vault-protocol    schémas versionnés IPC / Native Messaging
         ▲
         │ socket local (pairé)
@@ -24,7 +26,8 @@ extension/chrome (TypeScript, MV3)
 ```
 
 Le coffre n'est déchiffré que dans le processus `desktop`, en mémoire, après
-déverrouillage par l'utilisateur. Le host Native Messaging ne reçoit jamais la clé
+déverrouillage par l'utilisateur. L'interface web ne voit jamais le fichier : elle
+appelle des commandes Tauri explicites, qui valident leur entrée. Le host Native Messaging ne reçoit jamais la clé
 maître et ne lit jamais le fichier KDBX ; il relaie des demandes bornées vers
 l'application ouverte, qui applique la politique (coffre verrouillé, consentement,
 origine autorisée).
@@ -39,7 +42,8 @@ origine autorisée).
 | `vault-security` | types de secrets (`zeroize`/`secrecy`), jeton d'appairage, contrôle d'origine, politique de presse-papiers, refus par défaut | interface |
 | `vault-protocol` | types de messages, sérialisation, versions, codes d'erreur, bornes de taille | interface, système de fichiers |
 | `native-messaging` | host stdio : lecture/écriture des trames, relais vers le socket local, journalisation sur `stderr` | `vault-core` |
-| `desktop` | interface egui, orchestration, serveur de socket local | — |
+| `src-tauri` | application Tauri : commandes exposées à la WebView, orchestration, serveur de socket local, capabilities | `ui/`, réseau |
+| `ui/` | interface TypeScript, rendue dans la WebView ; n'appelle que les commandes Tauri | système de fichiers, réseau, base |
 
 Règles de dépendance :
 
@@ -72,6 +76,20 @@ l'action → service worker → host Native Messaging (identité de l'extension 
 l'application vérifie l'origine exacte, l'état du coffre et le consentement → retourne
 au plus les identifiants correspondant à cette origine. Rien n'est persisté côté
 navigateur.
+
+## WebView et IPC Tauri
+
+- `ui/` n'a aucun accès direct au système : ni fichier, ni socket, ni processus. Tout
+  passe par des commandes Tauri déclarées dans `src-tauri`, dont les paramètres sont
+  typés et validés côté Rust.
+- Les capabilities Tauri 2 sont limitées au strict nécessaire ; aucun plugin de
+  chargement distant, aucun `shell`, `fs` ou `http` générique exposé à la WebView.
+- CSP stricte (`default-src 'self'`), aucun contenu distant, aucune police ou script
+  externe. Les `devtools` sont désactivés en release.
+- La WebView n'affiche que des données échappées : pas de `innerHTML` sur une valeur de
+  coffre, pas de rendu de note en HTML brut.
+- Le socket local et le host restent hors de la WebView : ni l'un ni l'autre n'est
+  joignable depuis `ui/`.
 
 ## Frontières de sécurité
 

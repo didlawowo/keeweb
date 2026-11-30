@@ -1,7 +1,8 @@
 # Modèle de menaces (lot P0)
 
-Périmètre : l'application native, le host Native Messaging et l'extension Chrome, sur
-Linux, macOS et Windows. Le code JS/Electron n'est pas couvert : il est remplacé.
+Périmètre : l'application Tauri (backend Rust et interface dans la WebView), le host
+Native Messaging et l'extension Chrome, sur Linux, macOS et Windows. Le code
+JS/Electron de KeeWeb n'est pas couvert : il est remplacé.
 
 ## Actifs
 
@@ -27,6 +28,8 @@ Linux, macOS et Windows. Le code JS/Electron n'est pas couvert : il est remplac�
 
 | Surface | Menace | Parade prévue |
 |---|---|---|
+| WebView (interface Tauri) | XSS via une valeur de coffre, contenu distant, WebView non corrigée, `devtools` actifs en release | CSP stricte, aucun contenu distant, échappement systématique, `devtools` coupés, capabilities Tauri minimales, zéro `innerHTML` sur une donnée utilisateur |
+| Commandes Tauri | commande exposée trop large, paramètres non validés | surface minimale, aucun plugin `fs`/`shell`/`http` générique, types stricts et validation côté Rust |
 | Parseur KDBX | fichier hostile : longueurs incohérentes, KDF coûteux, XML piégé | limites de ressources avant allocation, fuzzing (P7/P9), pas de `unsafe` dans notre code, erreurs sans fuite d'état |
 | Écriture KDBX | corruption, perte de champs inconnus | round-trip sur fixtures, écriture atomique, relecture de vérification, comparaison KeePassXC |
 | Socket local | client non autorisé, confusion de version | credentials du pair + jeton d'appairage + version de contrat + bornes + une réponse par requête |
