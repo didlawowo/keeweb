@@ -15,6 +15,8 @@ pub enum ReadError {
     MalformedHeader,
     UnsupportedVersion,
     ResourceLimit,
+    InvalidVault,
+    Io,
 }
 
 impl fmt::Display for ReadError {
@@ -23,6 +25,8 @@ impl fmt::Display for ReadError {
             Self::MalformedHeader => "malformed KDBX header",
             Self::UnsupportedVersion => "unsupported KDBX version",
             Self::ResourceLimit => "KDBX resource limit exceeded",
+            Self::InvalidVault => "invalid KDBX or credentials",
+            Self::Io => "KDBX input error",
         })
     }
 }
@@ -37,6 +41,9 @@ pub struct ReadLimits {
     pub max_argon_memory_bytes: u64,
     pub max_argon_iterations: u64,
     pub max_argon_parallelism: u32,
+    pub max_model_bytes: usize,
+    pub max_model_items: usize,
+    pub max_depth: usize,
 }
 
 impl Default for ReadLimits {
@@ -48,6 +55,9 @@ impl Default for ReadLimits {
             max_argon_memory_bytes: 256 * 1024 * 1024,
             max_argon_iterations: 10,
             max_argon_parallelism: 8,
+            max_model_bytes: 64 * 1024 * 1024,
+            max_model_items: 100_000,
+            max_depth: 64,
         }
     }
 }
@@ -101,6 +111,9 @@ fn check_nonzero(value: u64, max: u64) -> Result<(), ReadError> {
 const AES: [u8; 16] = [
     0xc9, 0xd9, 0xf3, 0x9a, 0x62, 0x8a, 0x44, 0x60, 0xbf, 0x74, 0x0d, 0x08, 0xc1, 0x8a, 0x4f, 0xea,
 ];
+const AES4: [u8; 16] = [
+    0x7c, 0x02, 0xbb, 0x82, 0x79, 0xa7, 0x4a, 0xc0, 0x92, 0x7d, 0x11, 0x4a, 0x00, 0x64, 0x82, 0x38,
+];
 const ARGON2D: [u8; 16] = [
     0xef, 0x63, 0x6d, 0xdf, 0x8c, 0x29, 0x44, 0x4b, 0x91, 0xf7, 0xa9, 0xa4, 0x03, 0xe3, 0x0a, 0x0c,
 ];
@@ -136,8 +149,42 @@ fn exact_u32(mut bytes: &[u8]) -> Result<u32, ReadError> {
     Ok(value)
 }
 
+fn validate_variant(kind: u8, value: &[u8]) -> Result<(), ReadError> {
+    let valid = match kind {
+        0x04 | 0x0c => value.len() == 4,
+        0x05 | 0x0d => value.len() == 8,
+        0x08 => value.len() == 1,
+        0x18 | 0x42 => true,
+        _ => false,
+    };
+    if !valid {
+        return Err(ReadError::MalformedHeader);
+    }
+    Ok(())
+}
+
+fn inspect_custom_data(mut input: &[u8]) -> Result<(), ReadError> {
+    if u16_value(&mut input)? & 0xff00 != 0x0100 {
+        return Err(ReadError::MalformedHeader);
+    }
+    loop {
+        let [kind] = number(&mut input)?;
+        if kind == 0 {
+            return if input.is_empty() {
+                Ok(())
+            } else {
+                Err(ReadError::MalformedHeader)
+            };
+        }
+        let key_len = length(&mut input)?;
+        take(&mut input, key_len)?;
+        let value_len = length(&mut input)?;
+        validate_variant(kind, take(&mut input, value_len)?)?;
+    }
+}
+
 fn inspect_kdf(mut input: &[u8], limits: &ReadLimits) -> Result<(), ReadError> {
-    if u16_value(&mut input)? != 0x0100 {
+    if u16_value(&mut input)? & 0xff00 != 0x0100 {
         return Err(ReadError::MalformedHeader);
     }
     let (mut uuid, mut rounds, mut memory, mut iterations, mut parallelism) =
@@ -151,6 +198,7 @@ fn inspect_kdf(mut input: &[u8], limits: &ReadLimits) -> Result<(), ReadError> {
         let key = take(&mut input, key_len)?;
         let value_len = length(&mut input)?;
         let value = take(&mut input, value_len)?;
+        validate_variant(kind, value)?;
         match (key, kind) {
             (b"$UUID", 0x42) => set_once(&mut uuid, value)?,
             (b"R", 0x05) => set_once(&mut rounds, exact_u64(value)?)?,
@@ -165,7 +213,7 @@ fn inspect_kdf(mut input: &[u8], limits: &ReadLimits) -> Result<(), ReadError> {
         return Err(ReadError::MalformedHeader);
     }
     let uuid = required(uuid)?;
-    if uuid == AES {
+    if uuid == AES || uuid == AES4 {
         check_nonzero(required(rounds)?, limits.max_aes_rounds)?;
     } else if uuid == ARGON2D || uuid == ARGON2ID {
         check_nonzero(required(memory)?, limits.max_argon_memory_bytes)?;
@@ -216,6 +264,10 @@ pub fn inspect_header(bytes: &[u8], limits: &ReadLimits) -> Result<Header, ReadE
         }
         let value = take(&mut input, len)?;
         match (major, id) {
+            (_, 3) | (3, 10) => {
+                exact_u32(value)?;
+            }
+            (4, 12) => inspect_custom_data(value)?,
             (_, 0) => {
                 if value != b"\r\n\r\n" || !kdf_seen {
                     return Err(ReadError::MalformedHeader);

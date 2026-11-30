@@ -1,12 +1,12 @@
-//! KDBX domain model and read-side resource checks.
-//!
-//! Header inspection is not authentication or decryption. The actual reader
-//! must delegate those operations to the `keepass` crate.
+//! KDBX model and read boundary. Encryption and parsing are delegated to keepass.
 
 #![forbid(unsafe_code)]
 
 mod header;
 mod model;
+mod reader;
 
 pub use header::{inspect_header, Header, ReadError, ReadLimits, Version};
+pub use keepass::DatabaseKey;
 pub use model::{Attachment, Entry, EntryId, Field, Group, GroupId, Vault};
+pub use reader::{open, read};

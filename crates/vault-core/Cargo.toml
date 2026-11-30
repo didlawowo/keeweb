@@ -7,3 +7,6 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+keepass = { version = "0.18", features = ["save_kdbx4"] }
