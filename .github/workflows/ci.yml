@@ -19,6 +19,7 @@ jobs:
           persist-credentials: false
       - name: Install pinned Rust toolchain
         run: |
+          rustup toolchain install 1.92.0 --profile minimal --component rustfmt --component clippy
           rustup show
           cargo --version
       - name: Format
@@ -31,9 +32,9 @@ jobs:
         env:
           GIT_CONFIG_COUNT: "2"
           GIT_CONFIG_KEY_0: url.https://github.com/.insteadOf
-          GIT_CONFIG_VALUE_0: ssh://git@github.com/
+          GIT_CONFIG_VALUE_0: "ssh://git@github.com/"
           GIT_CONFIG_KEY_1: url.https://github.com/.insteadOf
-          GIT_CONFIG_VALUE_1: git@github.com:
+          GIT_CONFIG_VALUE_1: "git@github.com:"
         run: |
           node --version
           npm install --prefix fixtures --ignore-scripts --no-package-lock --no-audit --no-fund
