@@ -395,3 +395,246 @@ pub fn encode_response(
         _ => Err(ErrorCode::Invalid),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, Value};
+
+    fn request(op: &str, payload: Value) -> Value {
+        json!({"v": 1, "id": "test", "op": op, "payload": payload})
+    }
+
+    fn success(payload: Value) -> Value {
+        json!({"v": 1, "id": "test", "ok": true, "payload": payload})
+    }
+
+    #[test]
+    fn all_operations_round_trip() {
+        let cases = [
+            (
+                request("hello", json!({"client":"extension","contract":1})),
+                success(json!({"app":"test-app","contract":1,"state":"locked"})),
+            ),
+            (
+                request("status", json!({})),
+                success(json!({"state":"unlocked","vault":"synthetic"})),
+            ),
+            (
+                request("match_origin", json!({"origin":"https://example.test"})),
+                success(json!({"entries":[{"id":"entry","title":"test","username":"fake"}]})),
+            ),
+            (
+                request(
+                    "reveal",
+                    json!({"origin":"https://example.test","entry_id":"entry"}),
+                ),
+                success(json!({"username":"fake","password":"synthetic-only"})),
+            ),
+            (request("lock", json!({})), success(json!({}))),
+        ];
+        for (request_json, response_json) in cases {
+            for (incoming, outgoing) in [
+                (FrameKind::Ipc, FrameKind::Ipc),
+                (FrameKind::NativeRequest, FrameKind::NativeResponse),
+            ] {
+                let req = decode_request(incoming, &serde_json::to_vec(&request_json).unwrap())
+                    .ok()
+                    .unwrap();
+                let encoded = encode_request(incoming, &req).unwrap();
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&encoded).unwrap(),
+                    request_json
+                );
+                let reply = decode_response(
+                    outgoing,
+                    &req,
+                    &serde_json::to_vec(&response_json).unwrap(),
+                )
+                .ok()
+                .unwrap();
+                let encoded = encode_response(outgoing, &req, &reply).unwrap();
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&encoded).unwrap(),
+                    response_json
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_requests_are_rejected() {
+        for input in [
+            r#"{"v":1,"id":"x","op":"status","payload":{},"extra":0}"#,
+            r#"{"v":1,"id":"x","op":"status","payload":{"extra":0}}"#,
+            r#"{"v":1,"id":"x","op":"status","payload":[]}"#,
+            r#"{"v":1,"id":"x","op":"status","payload":null}"#,
+            r#"{"v":1,"id":"x","op":"status"}"#,
+            r#"{"v":1,"id":2,"op":"status","payload":{}}"#,
+            r#"{"v":"1","id":"x","op":"status","payload":{}}"#,
+            r#"{"v":1,"id":"x","op":"other","payload":{}}"#,
+            r#"{"v":1,"id":"x","op":"status","payload":{},"id":"y"}"#,
+            r#"{"v":1,"id":"x","op":"reveal","payload":{"origin":"a","origin":"b","entry_id":"x"}}"#,
+            r#"{"v":1,"id":"x","op":"reveal","payload":{"origin":2,"entry_id":"x"}}"#,
+            r#"{"v":1,"id":"x","op":"hello","payload":{"client":"other","contract":1}}"#,
+            r#"{"v":1,"id":"x","op":"hello","payload":{"client":"extension","contract":2}}"#,
+            r#"[1,"x","status",{}]"#,
+            r#"{"v":1,"id":"x","op":"status","payload":{}}{}"#,
+        ] {
+            assert_eq!(
+                decode_request(FrameKind::Ipc, input.as_bytes()).err(),
+                Some(ErrorCode::Invalid)
+            );
+        }
+        assert_eq!(
+            decode_request(
+                FrameKind::Ipc,
+                br#"{"v":2,"id":"x","op":"status","payload":{}}"#
+            )
+            .err(),
+            Some(ErrorCode::BadVersion)
+        );
+        assert_eq!(
+            decode_request(FrameKind::Ipc, &[0xff]).err(),
+            Some(ErrorCode::Invalid)
+        );
+    }
+
+    #[test]
+    fn duplicate_ids_and_json_byte_limits() {
+        let bytes = br#"{"v":1,"id":"x","op":"status","payload":{}}"#;
+        let mut ids = RequestIds::default();
+        assert!(ids.decode(FrameKind::Ipc, bytes).is_ok());
+        assert_eq!(
+            ids.decode(FrameKind::Ipc, bytes).err(),
+            Some(ErrorCode::Invalid)
+        );
+        assert!(RequestIds::default().decode(FrameKind::Ipc, bytes).is_ok());
+        for kind in [FrameKind::Ipc, FrameKind::NativeRequest] {
+            let mut padded = bytes.to_vec();
+            padded.resize(kind.max_bytes(), b' ');
+            assert!(decode_request(kind, &padded).is_ok());
+            padded.push(b' ');
+            assert_eq!(
+                decode_request(kind, &padded).err(),
+                Some(ErrorCode::TooLarge)
+            );
+        }
+        for (origin, entry_id, expected) in [
+            (ORIGIN_MAX_BYTES, ENTRY_ID_MAX_BYTES, None),
+            (ORIGIN_MAX_BYTES + 1, ENTRY_ID_MAX_BYTES, Some(ErrorCode::Invalid)),
+            (ORIGIN_MAX_BYTES, ENTRY_ID_MAX_BYTES + 1, Some(ErrorCode::Invalid)),
+        ] {
+            let value = request(
+                "reveal",
+                json!({"origin":"a".repeat(origin),"entry_id":"b".repeat(entry_id)}),
+            );
+            assert_eq!(
+                decode_request(FrameKind::NativeRequest, &serde_json::to_vec(&value).unwrap())
+                    .err(),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn responses_reject_wrong_shapes_and_ids() {
+        let req = decode_request(
+            FrameKind::Ipc,
+            br#"{"v":1,"id":"test","op":"match_origin","payload":{"origin":"https://example.test"}}"#,
+        )
+        .ok()
+        .unwrap();
+        for input in [
+            r#"{"v":1,"id":"other","ok":true,"payload":{"entries":[]}}"#,
+            r#"{"v":1,"id":"test","ok":"true","payload":{"entries":[]}}"#,
+            r#"{"v":1,"id":"test","ok":true,"payload":{"entries":[]},"error":null}"#,
+            r#"{"v":1,"id":"test","ok":false,"error":{"code":"E_INVALID","message":"x"},"payload":null}"#,
+            r#"{"v":1,"id":"test","ok":true,"payload":{"entries":[],"entries":[]}}"#,
+            r#"{"v":1,"id":"test","ok":true,"payload":{"entries":[["id","title","user"]]}}"#,
+            r#"{"v":1,"id":"test","ok":true,"payload":{"entries":[{"id":"x","title":"y","username":"z","password":"fake"}]}}"#,
+            r#"{"v":1,"id":"test","ok":true,"payload":{"username":"x","password":"y"}}"#,
+            r#"{"v":1,"id":"test","ok":false,"error":{"code":"E_UNKNOWN","message":"x"}}"#,
+            r#"{"v":1,"id":"test","ok":false,"error":{"code":"E_INVALID","message":7}}"#,
+            r#"{"v":1,"id":"test","ok":false,"error":{"code":"E_INVALID","message":"x","extra":0}}"#,
+        ] {
+            assert_eq!(
+                decode_response(FrameKind::Ipc, &req, input.as_bytes()).err(),
+                Some(ErrorCode::Invalid)
+            );
+        }
+        assert_eq!(
+            decode_response(
+                FrameKind::Ipc,
+                &req,
+                br#"{"v":2,"id":"test","ok":true,"payload":{"entries":[]}}"#
+            )
+            .err(),
+            Some(ErrorCode::BadVersion)
+        );
+        let mut bytes = br#"{"v":1,"id":"test","ok":true,"payload":{"entries":[]}}"#.to_vec();
+        bytes.resize(NATIVE_RESPONSE_MAX_BYTES, b' ');
+        assert!(decode_response(FrameKind::NativeResponse, &req, &bytes).is_ok());
+        bytes.push(b' ');
+        assert_eq!(
+            decode_response(FrameKind::NativeResponse, &req, &bytes).err(),
+            Some(ErrorCode::TooLarge)
+        );
+        let wrong = Response {
+            v: VERSION,
+            id: req.id.clone(),
+            outcome: Ok(ResponsePayload::Lock),
+        };
+        assert_eq!(
+            encode_response(FrameKind::Ipc, &req, &wrong).err(),
+            Some(ErrorCode::Invalid)
+        );
+    }
+
+    #[test]
+    fn error_codes_round_trip_without_untrusted_message() {
+        let req = decode_request(
+            FrameKind::Ipc,
+            br#"{"v":1,"id":"test","op":"status","payload":{}}"#,
+        )
+        .ok()
+        .unwrap();
+        for code in [
+            ErrorCode::BadVersion,
+            ErrorCode::Unauthenticated,
+            ErrorCode::AppDown,
+            ErrorCode::Locked,
+            ErrorCode::ConsentRequired,
+            ErrorCode::Denied,
+            ErrorCode::NotFound,
+            ErrorCode::Invalid,
+            ErrorCode::TooLarge,
+            ErrorCode::RateLimited,
+            ErrorCode::Timeout,
+            ErrorCode::Internal,
+        ] {
+            let input = json!({
+                "v":1,"id":"test","ok":false,
+                "error":{"code":code.as_str(),"message":"synthetic-sensitive-input"}
+            });
+            let reply = decode_response(
+                FrameKind::Ipc,
+                &req,
+                &serde_json::to_vec(&input).unwrap(),
+            )
+            .ok()
+            .unwrap();
+            let encoded = encode_response(FrameKind::Ipc, &req, &reply).unwrap();
+            let actual: Value = serde_json::from_slice(&encoded).unwrap();
+            assert_eq!(
+                actual,
+                json!({"v":1,"id":"test","ok":false,
+                       "error":{"code":code.as_str(),"message":code.as_str()}})
+            );
+            let decoded = decode_response(FrameKind::Ipc, &req, &encoded)
+                .ok()
+                .unwrap();
+            assert_eq!(decoded.outcome.err(), Some(code));
+        }
+    }
+}
