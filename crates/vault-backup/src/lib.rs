@@ -46,7 +46,10 @@ fn name(timestamp: Duration, length: u64, crc: u64) -> String {
 }
 
 fn invalid_snapshot() -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, "invalid snapshot or integrity mismatch")
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "invalid snapshot or integrity mismatch",
+    )
 }
 
 fn metadata(path: &Path) -> Option<(u64, u64)> {
