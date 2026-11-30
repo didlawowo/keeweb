@@ -1,0 +1,8 @@
+{
+  "name": "keeweb-synthetic-fixtures",
+  "private": true,
+  "version": "0.1.0",
+  "dependencies": {
+    "kdbxweb": "2.0.4"
+  }
+}

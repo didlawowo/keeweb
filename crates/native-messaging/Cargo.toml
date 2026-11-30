@@ -1,0 +1,13 @@
+[package]
+name = "native-messaging"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+vault-protocol = { path = "../vault-protocol" }
+vault-security = { path = "../vault-security" }

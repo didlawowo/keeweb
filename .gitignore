@@ -17,3 +17,6 @@ xcuserdata/
 .vscode/
 *.iml
 test/dist/
+
+/target/
+/fixtures/generated/
