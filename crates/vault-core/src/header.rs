@@ -269,7 +269,8 @@ pub fn inspect_header(bytes: &[u8], limits: &ReadLimits) -> Result<Header, ReadE
             }
             (4, 12) => inspect_custom_data(value)?,
             (_, 0) => {
-                if value != b"\r\n\r\n" || !kdf_seen {
+                // keepass and kdbxweb also emit a zero-length end marker.
+                if (!value.is_empty() && value != b"\r\n\r\n") || !kdf_seen {
                     return Err(ReadError::MalformedHeader);
                 }
                 break;
