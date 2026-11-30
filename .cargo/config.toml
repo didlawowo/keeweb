@@ -1,0 +1,3 @@
+[build]
+# Keep builds portable; do not select a machine-specific target CPU.
+target-dir = "target"

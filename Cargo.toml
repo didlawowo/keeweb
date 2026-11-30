@@ -1,0 +1,19 @@
+[workspace]
+members = [
+    "crates/vault-core",
+    "crates/vault-storage",
+    "crates/vault-backup",
+    "crates/vault-security",
+    "crates/vault-protocol",
+    "crates/native-messaging",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.92"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
