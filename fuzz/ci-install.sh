@@ -17,7 +17,11 @@ install_tool() {
   binary=$(find "$unpack" -type f -name "$name" -print -quit)
   test -n "$binary"
   install -m 0755 "$binary" "$HOME/.cargo/bin/$name"
-  "$HOME/.cargo/bin/$name" --version
+  if [[ "$name" == cargo-cyclonedx ]]; then
+    cargo cyclonedx --version
+  else
+    "$HOME/.cargo/bin/$name" --version
+  fi
 }
 
 for tool in "$@"; do
