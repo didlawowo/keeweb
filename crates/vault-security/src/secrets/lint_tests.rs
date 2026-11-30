@@ -28,10 +28,9 @@ fn workspace_lint_rejects_unsafe() {
         .duration_since(UNIX_EPOCH)
         .expect("clock")
         .as_nanos();
-    let scratch = Scratch(std::env::temp_dir().join(format!(
-        "keeweb-t10-lint-{}-{stamp}",
-        std::process::id()
-    )));
+    let scratch = Scratch(
+        std::env::temp_dir().join(format!("keeweb-t10-lint-{}-{stamp}", std::process::id())),
+    );
     fs::create_dir(&scratch.0).expect("scratch directory");
     fs::create_dir_all(scratch.0.join("probe/src")).expect("probe directory");
     fs::write(
@@ -80,7 +79,10 @@ fn workspace_lint_rejects_unsafe() {
     .expect("unsafe probe source");
     let rejected = run_clippy();
     let diagnostic = String::from_utf8_lossy(&rejected.stderr);
-    assert!(!rejected.status.success(), "unsafe probe unexpectedly passed");
+    assert!(
+        !rejected.status.success(),
+        "unsafe probe unexpectedly passed"
+    );
     assert!(
         diagnostic.contains("unsafe_code") || diagnostic.contains("unsafe-code"),
         "expected the workspace unsafe lint, got: {diagnostic}"
