@@ -303,9 +303,6 @@ mod tests {
     #[test]
     fn errors_are_fixed_codes_only() {
         assert_eq!(ErrorCode::Invalid.to_string(), "E_INVALID");
-        assert_eq!(
-            ErrorCode::Unauthenticated.to_string(),
-            "E_UNAUTHENTICATED"
-        );
+        assert_eq!(ErrorCode::Unauthenticated.to_string(), "E_UNAUTHENTICATED");
     }
 }
