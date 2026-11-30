@@ -8,6 +8,7 @@ Run from the repository root with Node.js 22, npm and Git:
 ```sh
 npm install --prefix fixtures --ignore-scripts --no-package-lock --no-audit --no-fund
 node fixtures/generate.cjs
+node fixtures/verify.cjs
 ```
 
 The exact `kdbxweb@2.0.4` version is the library declared in the original
@@ -26,7 +27,13 @@ Output (ignored by Git):
 
 All files contain one fake entry and use the public test password
 `synthetic-fixture-only`. The generator checks the file signature, exact version,
-size and successful reopening with the expected entry. The output is reproducible
+size and successful reopening with the expected entry in memory. The separate
+verifier checks the exact three output filenames, regular files (no symlinks),
+file lengths (>12 and <64 KiB), signatures and major/minor versions directly on
+disk, including ignored files. Exact byte sizes are not fixed because the
+serialized data includes randomness. The verifier is not an independent KDBX
+decryption or integrity check. CI runs both scripts on pull requests targeting
+and pushes to `rewrite/rust`. The output is reproducible
 in structure and content, not byte-for-byte (random salts, IVs and UUIDs).
 Do not use these credentials or databases outside tests. The broader fixtures
 matrix and independent KeePassXC interoperability/round-trip tests belong to
