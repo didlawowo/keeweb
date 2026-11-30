@@ -1,0 +1,31 @@
+[package]
+name = "keeweb-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "=0.4.10"
+keepass = "0.18"
+serde_json = "1"
+
+# Keep the nightly-only harnesses outside the stable product workspace.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "kdbx"
+path = "fuzz_targets/kdbx.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ipc"
+path = "fuzz_targets/ipc.rs"
+test = false
+doc = false
+bench = false

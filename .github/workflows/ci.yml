@@ -43,3 +43,75 @@ jobs:
           node fixtures/generate.cjs
       - name: Verify generated KDBX files on disk
         run: node fixtures/verify.cjs
+
+  dependency-policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install verified security tools
+        run: bash fuzz/ci-install.sh audit deny
+      - name: RustSec audit (all vulnerabilities are blocking)
+        id: audit
+        run: cargo audit --file Cargo.lock
+      - name: Dependency policy (advisories, licenses, duplicates, sources)
+        if: ${{ !cancelled() && (steps.audit.outcome == 'success' || steps.audit.outcome == 'failure') }}
+        run: cargo deny --locked check
+
+  sbom:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install verified CycloneDX tool
+        run: bash fuzz/ci-install.sh cyclonedx
+      - name: Generate CycloneDX JSON for every workspace member
+        run: |
+          cargo metadata --locked --format-version 1 > /dev/null
+          cargo cyclonedx --manifest-path Cargo.toml --format json --spec-version 1.5 --all --target all
+          git diff --exit-code -- Cargo.lock
+          python3 fuzz/verify-sbom.py
+      - name: Upload CycloneDX SBOM
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rust-cyclonedx-sbom
+          path: '**/*.cdx.json'
+          if-no-files-found: error
+
+  fuzz-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install pinned nightly and verified cargo-fuzz
+        run: |
+          rustup toolchain install nightly-2026-11-29 --profile minimal
+          bash fuzz/ci-install.sh fuzz
+      - name: Format fuzz harnesses
+        run: cargo fmt --manifest-path fuzz/Cargo.toml --all --check
+      - name: Seed synthetic inputs and resolve fuzz-only dependencies
+        run: |
+          python3 fuzz/seed.py
+          cp Cargo.lock fuzz/Cargo.lock
+          cargo +nightly-2026-11-29 metadata --manifest-path fuzz/Cargo.toml --format-version 1 > /dev/null
+      - name: Fuzz KDBX
+        run: cargo +nightly-2026-11-29 fuzz run kdbx -- -max_total_time=10 -timeout=3 -rss_limit_mb=1024 -max_len=65536
+      - name: Fuzz IPC JSON
+        if: ${{ !cancelled() }}
+        run: cargo +nightly-2026-11-29 fuzz run ipc -- -max_total_time=10 -timeout=3 -rss_limit_mb=1024 -max_len=65536
+      - name: Upload synthetic crash inputs on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fuzz-crash-inputs
+          path: fuzz/artifacts/
+          if-no-files-found: ignore

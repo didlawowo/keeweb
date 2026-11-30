@@ -1,0 +1,24 @@
+# Product policy (docs/rewrite/etude-bibliotheques.md).
+# Exceptions must be scoped, dated, justified and reviewed; none are granted here.
+[graph]
+all-features = true
+
+[advisories]
+unmaintained = "all"
+unsound = "all"
+ignore = []
+
+[licenses]
+allow = ["MIT", "Apache-2.0"]
+confidence-threshold = 0.93
+exceptions = []
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+skip = []
+skip-tree = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
