@@ -102,6 +102,41 @@ navigateur.
   identifiant de requête.
 - Aucune valeur secrète n'apparaît dans un log, un message d'erreur ou un panic message.
 
+## Cycle de vie des secrets (T10)
+
+- Toute valeur déverrouillée détenue par le produit (mot de passe, clé, champ
+  protégé, jeton d'appairage) doit être transférée dès que possible dans un
+  propriétaire `vault_security::secrets::Secret<T>`. Pour les octets et le texte,
+  utiliser `SecretBytes` et `SecretString`, fondés sur `secrecy` et `zeroize`.
+  Préférer des tampons alloués sur le tas dont on transfère la propriété sans copie.
+- Les propriétaires ne fournissent ni `Debug`, ni `Display`, ni clonage ou
+  sérialisation implicites. L'accès est un emprunt en lecture seule, explicite
+  (`expose_secret`), limité au traitement autorisé. Ne jamais journaliser,
+  inclure dans une erreur ou conserver l'emprunt au-delà de ce traitement.
+- Au verrouillage (manuel, automatique ou arrêt), abandonner tous les propriétaires
+  des secrets du coffre ainsi que les tampons temporaires. La révocation détruit
+  le propriétaire du jeton en mémoire ; son effacement du magasin système relève
+  de l'appairage. La destruction déclenche la zéroisation avant libération.
+  Les copies nécessaires aux frontières IPC et UI doivent être minimisées,
+  bornées dans le temps et effacées dès que leur usage est terminé ; aucune
+  persistance en clair. Les clés maîtres et dérivées ne traversent jamais l'IPC.
+- La zéroisation ne garantit pas l'effacement des copies antérieures, des
+  temporaires du compilateur, du swap, des dumps, de la WebView ou des tampons
+  gérés par une dépendance. Elle ne protège pas un processus compromis ni
+  un arrêt brutal sans destructeurs. Les appelants restent responsables
+  de leurs copies et de leurs tampons hors du propriétaire.
+- Tous les crates du workspace héritent de `[workspace.lints.rust]` via
+  `[lints] workspace = true`. La règle existante `unsafe_code = "forbid"` est
+  conservée : elle est plus stricte que `deny` et ne peut pas être affaiblie
+  localement. Toute exception éventuelle nécessiterait une décision documentée
+  et une modification explicite de la politique ; aucune exception n'est prévue ici.
+  Les dépendances tierces restent soumises à leur propre politique et à l'audit P7.
+- Contrôles de recette : un test positif d'emprunt, deux doctests négatifs de
+  formatage, un témoin de zéroisation observé avant destruction, et une vérification
+  négative du lint (dans une copie jetable du workspace, ajouter temporairement
+  un bloc `unsafe` à un crate héritant du lint, lancer Clippy et vérifier le refus
+  pour `unsafe_code`, puis supprimer le changement).
+
 ## Contrats
 
 - [IPC local v1](contrats/ipc-v1.md)
