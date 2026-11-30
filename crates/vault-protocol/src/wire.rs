@@ -446,13 +446,10 @@ mod tests {
                     serde_json::from_slice::<Value>(&encoded).unwrap(),
                     request_json
                 );
-                let reply = decode_response(
-                    outgoing,
-                    &req,
-                    &serde_json::to_vec(&response_json).unwrap(),
-                )
-                .ok()
-                .unwrap();
+                let reply =
+                    decode_response(outgoing, &req, &serde_json::to_vec(&response_json).unwrap())
+                        .ok()
+                        .unwrap();
                 let encoded = encode_response(outgoing, &req, &reply).unwrap();
                 assert_eq!(
                     serde_json::from_slice::<Value>(&encoded).unwrap(),
@@ -522,16 +519,27 @@ mod tests {
         }
         for (origin, entry_id, expected) in [
             (ORIGIN_MAX_BYTES, ENTRY_ID_MAX_BYTES, None),
-            (ORIGIN_MAX_BYTES + 1, ENTRY_ID_MAX_BYTES, Some(ErrorCode::Invalid)),
-            (ORIGIN_MAX_BYTES, ENTRY_ID_MAX_BYTES + 1, Some(ErrorCode::Invalid)),
+            (
+                ORIGIN_MAX_BYTES + 1,
+                ENTRY_ID_MAX_BYTES,
+                Some(ErrorCode::Invalid),
+            ),
+            (
+                ORIGIN_MAX_BYTES,
+                ENTRY_ID_MAX_BYTES + 1,
+                Some(ErrorCode::Invalid),
+            ),
         ] {
             let value = request(
                 "reveal",
                 json!({"origin":"a".repeat(origin),"entry_id":"b".repeat(entry_id)}),
             );
             assert_eq!(
-                decode_request(FrameKind::NativeRequest, &serde_json::to_vec(&value).unwrap())
-                    .err(),
+                decode_request(
+                    FrameKind::NativeRequest,
+                    &serde_json::to_vec(&value).unwrap()
+                )
+                .err(),
                 expected
             );
         }
@@ -617,13 +625,9 @@ mod tests {
                 "v":1,"id":"test","ok":false,
                 "error":{"code":code.as_str(),"message":"synthetic-sensitive-input"}
             });
-            let reply = decode_response(
-                FrameKind::Ipc,
-                &req,
-                &serde_json::to_vec(&input).unwrap(),
-            )
-            .ok()
-            .unwrap();
+            let reply = decode_response(FrameKind::Ipc, &req, &serde_json::to_vec(&input).unwrap())
+                .ok()
+                .unwrap();
             let encoded = encode_response(FrameKind::Ipc, &req, &reply).unwrap();
             let actual: Value = serde_json::from_slice(&encoded).unwrap();
             assert_eq!(
