@@ -30,8 +30,8 @@ Local commands (with Rust and the pinned tools installed):
     python3 fuzz/verify-sbom.py
     python3 fuzz/seed.py
     cp Cargo.lock fuzz/Cargo.lock
-    cargo +nightly-2026-11-29 fuzz run kdbx -- -max_total_time=10 -timeout=3 -rss_limit_mb=1024 -max_len=65536
-    cargo +nightly-2026-11-29 fuzz run ipc -- -max_total_time=10 -timeout=3 -rss_limit_mb=1024 -max_len=65536
+    cargo +nightly-2026-11-29 fuzz run --target x86_64-unknown-linux-gnu kdbx -- -max_total_time=10 -timeout=3 -rss_limit_mb=1024 -max_len=65536
+    cargo +nightly-2026-11-29 fuzz run --target x86_64-unknown-linux-gnu ipc -- -max_total_time=10 -timeout=3 -rss_limit_mb=1024 -max_len=65536
 
 The generated fuzz-only lockfile is seeded from the product lockfile and resolved
 by Cargo; it is not a product dependency lock. Crash inputs are CI artifacts, not
