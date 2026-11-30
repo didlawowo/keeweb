@@ -15,7 +15,9 @@ use keepass::{
     Database, DatabaseKey,
 };
 
-use crate::{inspect_header, Attachment, Entry, Field, Group, ReadError, ReadLimits, Vault, Version};
+use crate::{
+    inspect_header, Attachment, Entry, Field, Group, ReadError, ReadLimits, Vault, Version,
+};
 
 /// Open a vault from a reader, enforcing the encrypted input bound while reading.
 pub fn open(
@@ -66,7 +68,9 @@ fn check_blocks(bytes: &[u8], header_bytes: usize) -> Result<(), ReadError> {
         .ok_or(ReadError::MalformedHeader)?;
     let mut rest = bytes.get(start..).ok_or(ReadError::MalformedHeader)?;
     loop {
-        let (_, after_mac) = rest.split_at_checked(32).ok_or(ReadError::MalformedHeader)?;
+        let (_, after_mac) = rest
+            .split_at_checked(32)
+            .ok_or(ReadError::MalformedHeader)?;
         let (size, after_size) = after_mac
             .split_at_checked(4)
             .ok_or(ReadError::MalformedHeader)?;
@@ -95,7 +99,10 @@ struct Budget {
 impl Budget {
     fn item(&mut self, size: usize) -> Result<(), ReadError> {
         self.items = self.items.checked_sub(1).ok_or(ReadError::ResourceLimit)?;
-        self.bytes = self.bytes.checked_sub(size).ok_or(ReadError::ResourceLimit)?;
+        self.bytes = self
+            .bytes
+            .checked_sub(size)
+            .ok_or(ReadError::ResourceLimit)?;
         Ok(())
     }
 

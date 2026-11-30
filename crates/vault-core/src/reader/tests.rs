@@ -38,17 +38,44 @@ fn rich_domain_and_limits() -> Result<(), Box<dyn std::error::Error>> {
     let group = vault.root.groups.first().ok_or("missing group")?;
     let entry = group.entries.first().ok_or("missing entry")?;
     assert_eq!(group.name, "Synthetic group");
-    assert!(entry.fields.iter().any(|f| f.name == "Custom" && f.value == "fake-custom-value"));
-    assert!(entry.fields.iter().any(|f| f.name == "Password" && f.value == "not-a-real-password" && f.protected));
-    assert!(entry.attachments.iter().any(|a| a.name == "example.bin" && a.data == [1, 2, 3] && a.protected));
-    assert!(entry.history.iter().any(|h| h.fields.iter().any(|f| f.name == "Password" && f.value == "old-fake-password")));
+    assert!(entry
+        .fields
+        .iter()
+        .any(|f| f.name == "Custom" && f.value == "fake-custom-value"));
+    assert!(entry
+        .fields
+        .iter()
+        .any(|f| f.name == "Password" && f.value == "not-a-real-password" && f.protected));
+    assert!(entry
+        .attachments
+        .iter()
+        .any(|a| a.name == "example.bin" && a.data == [1, 2, 3] && a.protected));
+    assert!(entry.history.iter().any(|h| h
+        .fields
+        .iter()
+        .any(|f| f.name == "Password" && f.value == "old-fake-password")));
     for limited in [
-        ReadLimits { max_model_bytes: 1, ..limits },
-        ReadLimits { max_model_items: 1, ..limits },
-        ReadLimits { max_depth: 0, ..limits },
-        ReadLimits { max_file_bytes: bytes.len() - 1, ..limits },
+        ReadLimits {
+            max_model_bytes: 1,
+            ..limits
+        },
+        ReadLimits {
+            max_model_items: 1,
+            ..limits
+        },
+        ReadLimits {
+            max_depth: 0,
+            ..limits
+        },
+        ReadLimits {
+            max_file_bytes: bytes.len() - 1,
+            ..limits
+        },
     ] {
-        assert!(matches!(open(bytes.as_slice(), key(), &limited), Err(ReadError::ResourceLimit)));
+        assert!(matches!(
+            open(bytes.as_slice(), key(), &limited),
+            Err(ReadError::ResourceLimit)
+        ));
     }
     Ok(())
 }
@@ -59,18 +86,42 @@ fn authenticated_corruption_is_rejected() -> Result<(), Box<dyn std::error::Erro
     let limits = ReadLimits::default();
     let header = inspect_header(&bytes, &limits)?;
     let mut bad = bytes.clone();
-    *bad.get_mut(header.header_bytes + 32).ok_or("missing HMAC")? ^= 1;
-    assert!(matches!(read(&bad, key(), &limits), Err(ReadError::InvalidVault)));
+    *bad.get_mut(header.header_bytes + 32)
+        .ok_or("missing HMAC")? ^= 1;
+    assert!(matches!(
+        read(&bad, key(), &limits),
+        Err(ReadError::InvalidVault)
+    ));
     let mut bad = bytes.clone();
     *bad.first_mut().ok_or("missing signature")? ^= 1;
-    assert!(matches!(read(&bad, key(), &limits), Err(ReadError::MalformedHeader)));
+    assert!(matches!(
+        read(&bad, key(), &limits),
+        Err(ReadError::MalformedHeader)
+    ));
     let mut bad = bytes.clone();
     let offset = header.header_bytes + 64 + 32;
-    bad.get_mut(offset..offset + 4).ok_or("missing block length")?.copy_from_slice(&u32::MAX.to_le_bytes());
-    assert!(matches!(read(&bad, key(), &limits), Err(ReadError::MalformedHeader)));
-    assert!(matches!(read(&bytes, DatabaseKey::new().with_password("wrong-fake-password"), &limits), Err(ReadError::InvalidVault)));
+    bad.get_mut(offset..offset + 4)
+        .ok_or("missing block length")?
+        .copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(matches!(
+        read(&bad, key(), &limits),
+        Err(ReadError::MalformedHeader)
+    ));
+    assert!(matches!(
+        read(
+            &bytes,
+            DatabaseKey::new().with_password("wrong-fake-password"),
+            &limits
+        ),
+        Err(ReadError::InvalidVault)
+    ));
     for size in 0..bytes.len() {
-        assert!(read(bytes.get(..size).ok_or("invalid test offset")?, key(), &limits).is_err());
+        assert!(read(
+            bytes.get(..size).ok_or("invalid test offset")?,
+            key(),
+            &limits
+        )
+        .is_err());
     }
     Ok(())
 }
@@ -81,12 +132,23 @@ fn authenticated_corruption_is_rejected() -> Result<(), Box<dyn std::error::Erro
 fn t1_fixtures() -> Result<PathBuf, Box<dyn std::error::Error>> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let generated = root.join("fixtures/generated");
-    if ["3.1", "4.0", "4.1"].iter().all(|v| generated.join(format!("synthetic-{v}.kdbx")).is_file()) {
+    if ["3.1", "4.0", "4.1"]
+        .iter()
+        .all(|v| generated.join(format!("synthetic-{v}.kdbx")).is_file())
+    {
         return Ok(generated);
     }
     let status = Command::new("npm")
         .current_dir(&root)
-        .args(["install", "--prefix", "fixtures", "--ignore-scripts", "--no-package-lock", "--no-audit", "--no-fund"])
+        .args([
+            "install",
+            "--prefix",
+            "fixtures",
+            "--ignore-scripts",
+            "--no-package-lock",
+            "--no-audit",
+            "--no-fund",
+        ])
         .env("GIT_CONFIG_COUNT", "2")
         .env("GIT_CONFIG_KEY_0", "url.https://github.com/.insteadOf")
         .env("GIT_CONFIG_VALUE_0", "ssh://git@github.com/")
@@ -96,7 +158,12 @@ fn t1_fixtures() -> Result<PathBuf, Box<dyn std::error::Error>> {
     if !status.success() {
         return Err("synthetic fixture dependency installation failed".into());
     }
-    if !Command::new("node").current_dir(&root).arg("fixtures/generate.cjs").status()?.success() {
+    if !Command::new("node")
+        .current_dir(&root)
+        .arg("fixtures/generate.cjs")
+        .status()?
+        .success()
+    {
         return Err("synthetic fixture generation failed".into());
     }
     Ok(generated)
@@ -105,15 +172,32 @@ fn t1_fixtures() -> Result<PathBuf, Box<dyn std::error::Error>> {
 #[test]
 fn reads_all_t1_versions() -> Result<(), Box<dyn std::error::Error>> {
     let generated = t1_fixtures()?;
-    for (name, version) in [("3.1", Version::Kdbx31), ("4.0", Version::Kdbx40), ("4.1", Version::Kdbx41)] {
+    for (name, version) in [
+        ("3.1", Version::Kdbx31),
+        ("4.0", Version::Kdbx40),
+        ("4.1", Version::Kdbx41),
+    ] {
         let bytes = fs::read(generated.join(format!("synthetic-{name}.kdbx")))?;
         let limits = ReadLimits::default();
         assert_eq!(inspect_header(&bytes, &limits)?.version, version);
         let vault = read(&bytes, key(), &limits)?;
-        let entry = vault.root.entries.first().ok_or("missing synthetic entry")?;
-        assert!(entry.fields.iter().any(|f| f.name == "Title" && f.value == "Synthetic example"));
-        assert!(entry.fields.iter().any(|f| f.name == "UserName" && f.value == "fixture@example.invalid"));
-        assert!(entry.fields.iter().any(|f| f.name == "Password" && f.value == "not-a-real-password" && f.protected));
+        let entry = vault
+            .root
+            .entries
+            .first()
+            .ok_or("missing synthetic entry")?;
+        assert!(entry
+            .fields
+            .iter()
+            .any(|f| f.name == "Title" && f.value == "Synthetic example"));
+        assert!(entry
+            .fields
+            .iter()
+            .any(|f| f.name == "UserName" && f.value == "fixture@example.invalid"));
+        assert!(entry
+            .fields
+            .iter()
+            .any(|f| f.name == "Password" && f.value == "not-a-real-password" && f.protected));
     }
     Ok(())
 }
