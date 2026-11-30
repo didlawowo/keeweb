@@ -132,10 +132,9 @@ navigateur.
   et une modification explicite de la politique ; aucune exception n'est prévue ici.
   Les dépendances tierces restent soumises à leur propre politique et à l'audit P7.
 - Contrôles de recette : un test positif d'emprunt, deux doctests négatifs de
-  formatage, un témoin de zéroisation observé avant destruction, et une vérification
-  négative du lint (dans une copie jetable du workspace, ajouter temporairement
-  un bloc `unsafe` à un crate héritant du lint, lancer Clippy et vérifier le refus
-  pour `unsafe_code`, puis supprimer le changement).
+  formatage, un témoin de zéroisation observé avant destruction, et un test négatif du lint : un workspace jetable reprend la règle réelle,
+  vérifie d'abord que Clippy accepte un crate sûr, puis injecte un bloc `unsafe`
+  et vérifie le diagnostic `unsafe_code`. Le workspace temporaire est supprimé.
 
 ## Contrats
 

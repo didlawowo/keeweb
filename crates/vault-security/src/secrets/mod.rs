@@ -104,3 +104,6 @@ mod tests {
         assert!(text.expose_secret().as_str() == "synthetic");
     }
 }
+
+#[cfg(test)]
+mod lint_tests;
