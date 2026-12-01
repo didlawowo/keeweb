@@ -251,6 +251,26 @@ fn uuid_text(id: &[u8; 16]) -> String {
     out
 }
 
+fn protected_flag(node: &Node) -> Result<bool> {
+    match node.attrs.get("Protected").map(String::as_str) {
+        None => Ok(false),
+        Some(value) if value.eq_ignore_ascii_case("true") || value == "1" => Ok(true),
+        Some(value) if value.eq_ignore_ascii_case("false") || value == "0" => Ok(false),
+        _ => Err(loss("Entry/String/Value/@Protected")),
+    }
+}
+
+fn contains_protected(node: &Node) -> bool {
+    node.attrs.contains_key("Protected") && protected_flag(node).unwrap_or(true)
+        || node.children.iter().any(contains_protected)
+}
+
+fn group_order(node: &Node) -> impl Iterator<Item = &str> {
+    node.children.iter().filter_map(|child| {
+        matches!(child.name.as_str(), "Group" | "Entry").then_some(child.name.as_str())
+    })
+}
+
 struct Context<'a> {
     edit: Option<&'a FieldEdit<'a>>,
     uuid: Option<String>,
@@ -264,20 +284,45 @@ fn compare(
     active_entry: bool,
     edited_field: bool,
 ) -> Result<()> {
+    // The source's inner cipher is consumed in document order. keepass
+    // processes an entry's strings before its history; do not rely on its
+    // plaintext model if the source violates that order.
+    if source.name == "Entry" {
+        let mut protected_history = false;
+        for child in &source.children {
+            if child.name == "History" && contains_protected(child) {
+                protected_history = true;
+            }
+            if protected_history && child.name == "String" && contains_protected(child) {
+                return Err(loss(&format!("{path}/History (protected stream order)")));
+            }
+        }
+    }
+    if source.name == "Group" && !group_order(source).eq(group_order(candidate)) {
+        return Err(loss(&format!("{path}/Group or Entry (order)")));
+    }
+    let protected_string = source.name == "Value" && path.ends_with("/Entry/String/Value");
+    let protected = protected_string && protected_flag(source)?;
+    if protected_string && protected != protected_flag(candidate)? {
+        return Err(loss(&format!("{path}/@Protected")));
+    }
+    // Only the known String/Value protected flag may be normalized. All
+    // other attributes are compared exactly, including unknown attributes.
     for (name, value) in &source.attrs {
+        if protected_string && name == "Protected" {
+            continue;
+        }
         if candidate.attrs.get(name) != Some(value) {
             return Err(loss(&format!("{path}/@{name}")));
         }
     }
-    if source.attrs.len() != candidate.attrs.len() {
-        return Err(loss(path));
+    for name in candidate.attrs.keys() {
+        if !(source.attrs.contains_key(name) || protected_string && name == "Protected") {
+            return Err(loss(&format!("{path}/@{name}")));
+        }
     }
-    // Only the known String/Value protected payload is randomized. Its
-    // plaintext and protection are checked independently by model equality.
-    // Unknown attributes and descendants are still compared.
-    let protected = source.name == "Value"
-        && path.ends_with("/Entry/String/Value")
-        && source.attrs.get("Protected").is_some_and(|v| v == "True");
+    // Only the known protected payload is randomized. Its plaintext and
+    // protection are checked independently by the full model equality.
     if !protected && !edited_field && source.text != candidate.text {
         return Err(loss(path));
     }
@@ -336,4 +381,28 @@ pub(super) fn verify(
         uuid: edit.map(|e| uuid_text(&e.entry)),
     };
     compare(&source, &candidate, "/KeePassFile", &context, false, false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn protected_history_before_current_strings_is_rejected() {
+        let xml = br#"<KeePassFile><Root><Group><Entry><History><Entry><String><Key>Password</Key><Value Protected="True">AAAA</Value></String></Entry></History><String><Key>Password</Key><Value Protected="True">BBBB</Value></String></Entry></Group></Root></KeePassFile>"#;
+        assert!(matches!(
+            verify(xml, xml, None, 4096),
+            Err(WriteError::XmlLoss(path)) if path.contains("protected stream order")
+        ));
+    }
+
+    #[test]
+    fn group_and_entry_relative_order_is_not_discarded() {
+        let source = b"<KeePassFile><Root><Group><Entry/><Group/></Group></Root></KeePassFile>";
+        let candidate = b"<KeePassFile><Root><Group><Group/><Entry/></Group></Root></KeePassFile>";
+        assert!(matches!(
+            verify(source, candidate, None, 4096),
+            Err(WriteError::XmlLoss(path)) if path.contains("order")
+        ));
+    }
 }
