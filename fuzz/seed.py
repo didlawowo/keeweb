@@ -19,3 +19,7 @@ for major, minor in [(3, 1), (4, 0), (4, 1)]:
     b'{"v":1,"id":"synthetic","op":"hello","payload":{"client":"extension","contract":1}}'
 )
 (ipc / "invalid").write_bytes(b'{"v":2,"id":null,"op":"unknown"}')
+
+(ipc / "response").write_bytes(
+    b'{"v":1,"id":"synthetic","ok":true,"payload":{"state":"locked","vault":"synthetic"}}'
+)

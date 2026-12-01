@@ -9,8 +9,8 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "=0.4.10"
-keepass = "0.18"
-serde_json = "1"
+vault-core = { path = "../crates/vault-core" }
+vault-protocol = { path = "../crates/vault-protocol" }
 
 # Keep the nightly-only harnesses outside the stable product workspace.
 [workspace]

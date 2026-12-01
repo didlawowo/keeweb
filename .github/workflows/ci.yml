@@ -13,7 +13,7 @@ permissions:
 jobs:
   workspace:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 9
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -28,8 +28,6 @@ jobs:
         run: cargo fmt --all --check
       - name: Clippy
         run: cargo clippy --workspace --locked -- -D warnings
-      - name: Test
-        run: cargo test --workspace --locked
       - name: Generate and verify synthetic fixtures
         env:
           GIT_CONFIG_COUNT: "2"
@@ -43,6 +41,8 @@ jobs:
           node fixtures/generate.cjs
       - name: Verify generated KDBX files on disk
         run: node fixtures/verify.cjs
+      - name: Test
+        run: cargo test --workspace --locked
 
   dependency-policy:
     runs-on: ubuntu-24.04
