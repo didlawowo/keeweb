@@ -92,7 +92,10 @@ impl Session {
         Status {
             vault_selected: self.selected.is_some(),
             key_selected: self.key.is_some(),
-            root: self.opened.as_ref().map(|opened| summarize(&opened.vault.root)),
+            root: self
+                .opened
+                .as_ref()
+                .map(|opened| summarize(&opened.vault.root)),
         }
     }
 
