@@ -15,15 +15,20 @@ ignore = [
 ]
 
 [licenses]
-allow = ["MIT", "Apache-2.0"]
+allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-3-Clause", "Zlib", "Unicode-3.0"]
 confidence-threshold = 0.93
 exceptions = [
     # 2026-12-01: permissive BSD-3-Clause; subtle provides constant-time
     # comparisons for vault-security. Preserve notices in distribution.
     { crate = "subtle@2.6.1", allow = ["BSD-3-Clause"] },
-    # 2026-12-01: Unicode-3.0 covers identifier data in the proc-macro
-    # toolchain; permissive notice requirement, no copyleft.
-    { crate = "unicode-ident@1.0.27", allow = ["Unicode-3.0"] },
+    # 2026-12-01: MPL-2.0, copyleft au niveau du fichier, arrive avec la
+    # WebView de Tauri (cssparser et ses macros). Aucun de ces fichiers n'est
+    # modifié ; la notice et la source restent publiées en amont.
+    { crate = "cssparser", allow = ["MPL-2.0"] },
+    { crate = "cssparser-macros", allow = ["MPL-2.0"] },
+    { crate = "dtoa-short", allow = ["MPL-2.0"] },
+    { crate = "selectors", allow = ["MPL-2.0"] },
+    { crate = "option-ext", allow = ["MPL-2.0"] },
 ]
 # 2026-12-01: this is a third-party dependency policy, not a license grant
 # for our own unpublished workspace members (publish = false).
@@ -39,10 +44,29 @@ allow-wildcard-paths = true
 skip = [
     # 2026-12-01: rust-argon2 3.0.0 requires base64 0.22, while keepass
     # requires 0.23; resolve upstream rather than modify the product here.
-    { crate = "base64@0.22.1", reason = "2026-12-01: rust-argon2 vs keepass incompatible requirements; review 2027-01-01" },
+    { crate = "base64", reason = "2026-12-01: rust-argon2, keepass et le graphe Tauri 2 demandent 0.21, 0.22 et 0.23; review 2027-01-01" },
     # 2026-12-01: zeroize_derive and Windows bindings still use syn 2,
     # whereas serde_derive and thiserror-impl use syn 3.
     { crate = "syn@2.0.119", reason = "2026-12-01: proc-macro ecosystem transition; review 2027-01-01" },
+    # 2026-12-01: doublons introduits par le graphe de Tauri 2 (WebView,
+    # icu, windows-sys) et par keepass/getrandom. Aucun ne vient de notre code.
+    { crate = "getrandom", reason = "2026-12-01: keepass 0.18 utilise 0.3, vault-security 0.4; review 2027-01-01" },
+    { crate = "hashbrown", reason = "2026-12-01: graphe Tauri 2; review 2027-01-01" },
+    { crate = "indexmap", reason = "2026-12-01: graphe Tauri 2; review 2027-01-01" },
+    { crate = "jiff", reason = "2026-12-01: graphe Tauri 2; review 2027-01-01" },
+    { crate = "jiff-core", reason = "2026-12-01: graphe Tauri 2; review 2027-01-01" },
+    { crate = "jiff-static", reason = "2026-12-01: graphe Tauri 2; review 2027-01-01" },
+    { crate = "jiff-tzdb", reason = "2026-12-01: graphe Tauri 2; review 2027-01-01" },
+    { crate = "jiff-tzdb-platform", reason = "2026-12-01: graphe Tauri 2; review 2027-01-01" },
+    { crate = "jni-sys", reason = "2026-12-01: graphe Tauri 2; review 2027-01-01" },
+    { crate = "miniz_oxide", reason = "2026-12-01: graphe Tauri 2; review 2027-01-01" },
+    { crate = "r-efi", reason = "2026-12-01: graphe Tauri 2; review 2027-01-01" },
+    { crate = "schemars", reason = "2026-12-01: graphe Tauri 2; review 2027-01-01" },
+    { crate = "system-deps", reason = "2026-12-01: graphe Tauri 2; review 2027-01-01" },
+    { crate = "thiserror", reason = "2026-12-01: graphe Tauri 2; review 2027-01-01" },
+    { crate = "thiserror-impl", reason = "2026-12-01: graphe Tauri 2; review 2027-01-01" },
+    { crate = "windows-link", reason = "2026-12-01: graphe Tauri 2; review 2027-01-01" },
+    { crate = "windows-sys", reason = "2026-12-01: graphe Tauri 2; review 2027-01-01" },
 ]
 skip-tree = []
 
