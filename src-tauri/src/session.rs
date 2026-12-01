@@ -4,14 +4,13 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use serde::Serialize;
+use vault_core::{Entry, EntryId, Group, Vault};
+use zeroize::{Zeroize, Zeroizing};
+
 use crate::edit::{self, Edit};
-use vault_core::EntryId;
 
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
-
-use serde::Serialize;
-use vault_core::{Entry, Group, Vault};
-use zeroize::{Zeroize, Zeroizing};
 
 #[derive(Serialize)]
 pub struct Status {
@@ -190,7 +189,8 @@ impl Session {
         Ok(())
     }
 
-    pub fn search(&self, query: &str) -> Result<Vec<EntryId>, &'static str> {
+    pub fn search(&mut self, query: &str) -> Result<Vec<EntryId>, &'static str> {
+        self.expire(Instant::now());
         if self.discard_required {
             return Err("confirmation_required");
         }
@@ -409,7 +409,10 @@ mod tests {
         assert!(state.search("not-a-real-password").unwrap().is_empty());
         state.edit(Edit::Delete { id: [1; 16] }).unwrap();
         assert_eq!(state.search("").unwrap(), vec![[2; 16]]);
-        assert_eq!(state.save_with(|_| Err("storage_unavailable")), Err("storage_unavailable"));
+        assert_eq!(
+            state.save_with(|_| Err("storage_unavailable")),
+            Err("storage_unavailable")
+        );
         assert!(state.has_unsaved_changes());
         let start = state.last_activity.unwrap();
         state.expire(start + IDLE_TIMEOUT);

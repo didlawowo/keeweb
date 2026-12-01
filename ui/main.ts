@@ -108,18 +108,19 @@ async function refresh(): Promise<void> {
     busy = true;
     const active = activity;
     activity = false;
+    let changed = false;
     try {
         const next = await invoke<Status>('vault_status', { activity: active });
-        const changed = (next.root === null) !== (viewState.root === null)
+        changed = (next.root === null) !== (viewState.root === null)
             || next.discard_required !== viewState.discard_required;
         viewState = next;
-        if (changed) render();
     } catch {
         viewState = { ...viewState, root: null };
-        render();
+        changed = true;
         message.textContent = 'Vault status unavailable.';
     } finally {
         busy = false;
+        if (changed) render();
     }
 }
 window.setInterval(() => void refresh(), 1000);

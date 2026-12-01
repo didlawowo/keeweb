@@ -81,7 +81,7 @@ fn main() {
         .manage(Mutex::new(Session::default()))
         .setup(|app| {
             let handle = app.handle().clone();
-            std::thread::spawn(move || loop {
+            let _ = std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_secs(1));
                 let state = handle.state::<Mutex<Session>>();
                 if let Ok(mut session) = state.lock() {
@@ -93,7 +93,10 @@ fn main() {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.state::<Mutex<Session>>();
-                if state.lock().map_or(true, |session| session.has_unsaved_changes()) {
+                if state
+                    .lock()
+                    .map_or(true, |session| session.has_unsaved_changes())
+                {
                     api.prevent_close();
                 }
             }

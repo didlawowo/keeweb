@@ -50,7 +50,10 @@ pub fn totp(
         mac[offset + 3],
     ]) & 0x7fff_ffff;
     let code = number % 10_u32.pow(digits);
-    Ok(Zeroizing::new(format!("{code:0width$}", width = digits as usize)))
+    Ok(Zeroizing::new(format!(
+        "{code:0width$}",
+        width = digits as usize
+    )))
 }
 
 #[cfg(test)]
@@ -82,6 +85,15 @@ mod tests {
         })
         .unwrap();
         assert_eq!(result.as_str(), "94287082");
+        let result = totp(key, 1111111109, 8, |_, counter| {
+            assert_eq!(counter, (1111111109_u64 / 30).to_be_bytes());
+            Ok([
+                0x27, 0x8c, 0x02, 0xe5, 0x36, 0x10, 0xf8, 0x4c, 0x40, 0xbd, 0x91, 0x35,
+                0xac, 0xd4, 0x10, 0x10, 0x12, 0x41, 0x0a, 0x14,
+            ])
+        })
+        .unwrap();
+        assert_eq!(result.as_str(), "07081804");
         assert!(totp(key, 59, 7, |_, _| unreachable!()).is_err());
     }
 }
