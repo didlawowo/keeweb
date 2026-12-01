@@ -109,10 +109,8 @@ impl VaultWriter for KeepassWriter {
         // Reuse T2's input framing and model bounds before parsing the full
         // representation. T2's upstream decompression limitation still applies.
         read(source, key.clone(), limits).map_err(WriteError::Read)?;
-        let bytes = catch_unwind(AssertUnwindSafe(|| {
-            encode(source, key, edit, limits)
-        }))
-        .map_err(|_| WriteError::Encoding)??;
+        let bytes = catch_unwind(AssertUnwindSafe(|| encode(source, key, edit, limits)))
+            .map_err(|_| WriteError::Encoding)??;
         Candidate::stage(destination, &bytes)
     }
 }
