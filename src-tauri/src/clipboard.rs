@@ -67,7 +67,11 @@ impl Policy {
         clipboard: &mut impl Clipboard,
         now: Instant,
     ) -> Result<(), &'static str> {
-        if self.lease.as_ref().is_some_and(|lease| now >= lease.deadline) {
+        if self
+            .lease
+            .as_ref()
+            .is_some_and(|lease| now >= lease.deadline)
+        {
             self.clear(clipboard)?;
         }
         Ok(())

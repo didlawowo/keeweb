@@ -75,7 +75,10 @@ async function action(command, args) {
     catch (error) {
         message.textContent = typeof error === 'string' && Object.hasOwn(errors, error)
             ? errors[error] : 'Operation failed.';
-        try { viewState = await invoke('vault_status'); } catch { /* remain redacted */ }
+        try {
+            viewState = await invoke('vault_status');
+        }
+        catch { /* remain redacted */ }
     }
     finally {
         password.value = '';
@@ -87,7 +90,8 @@ vault.addEventListener('click', () => void action('select_vault'));
 key.addEventListener('click', () => void action('select_key'));
 clearKey.addEventListener('click', () => void action('clear_key'));
 lock.addEventListener('click', () => {
-    if (viewState.dirty && !window.confirm('Discard unsaved changes?')) return;
+    if (viewState.dirty && !window.confirm('Discard unsaved changes?'))
+        return;
     void action('lock_vault', { discardConfirmed: viewState.dirty });
 });
 usePassword.addEventListener('change', () => { password.value = ''; render(); });
@@ -103,11 +107,13 @@ form.addEventListener('submit', event => {
 let activity = false;
 for (const event of ['pointerdown', 'keydown']) {
     document.addEventListener(event, e => {
-        if (e.isTrusted && viewState.root !== null) activity = true;
+        if (e.isTrusted && viewState.root !== null)
+            activity = true;
     });
 }
 async function refresh() {
-    if (busy || (viewState.root === null && !viewState.discard_required)) return;
+    if (busy || (viewState.root === null && !viewState.discard_required))
+        return;
     busy = true;
     const active = activity;
     activity = false;
@@ -117,16 +123,18 @@ async function refresh() {
         changed = (next.root === null) !== (viewState.root === null)
             || next.discard_required !== viewState.discard_required;
         viewState = next;
-    } catch {
+    }
+    catch {
         viewState = { ...viewState, root: null };
         changed = true;
         message.textContent = 'Vault status unavailable.';
-    } finally {
+    }
+    finally {
         busy = false;
-        if (changed) render();
+        if (changed)
+            render();
     }
 }
 window.setInterval(() => void refresh(), 1000);
 render();
 void action('vault_status');
-
