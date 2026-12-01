@@ -2,6 +2,12 @@
 //! unlocked vault. No path, protected field, key or attachment is serialized.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use crate::edit::{self, Edit};
+use vault_core::EntryId;
+
+pub const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 
 use serde::Serialize;
 use vault_core::{Entry, Group, Vault};
@@ -12,10 +18,13 @@ pub struct Status {
     vault_selected: bool,
     key_selected: bool,
     root: Option<GroupSummary>,
+    dirty: bool,
+    discard_required: bool,
 }
 
 #[derive(Serialize)]
 struct GroupSummary {
+    id: [u8; 16],
     name: String,
     entries: Vec<EntrySummary>,
     groups: Vec<GroupSummary>,
@@ -23,16 +32,19 @@ struct GroupSummary {
 
 #[derive(Serialize)]
 struct EntrySummary {
+    id: EntryId,
     title: String,
 }
 
 fn summarize(group: &Group) -> GroupSummary {
     GroupSummary {
+        id: group.id,
         name: group.name.clone(),
         entries: group
             .entries
             .iter()
             .map(|entry| EntrySummary {
+                id: entry.id,
                 title: entry
                     .fields
                     .iter()
@@ -44,7 +56,7 @@ fn summarize(group: &Group) -> GroupSummary {
     }
 }
 
-fn scrub_entry(entry: &mut Entry) {
+pub(crate) fn scrub_entry(entry: &mut Entry) {
     for field in &mut entry.fields {
         field.name.zeroize();
         field.value.zeroize();
@@ -85,6 +97,9 @@ pub struct Session {
     selected: Option<PathBuf>,
     key: Option<PathBuf>,
     opened: Option<Opened>,
+    last_activity: Option<Instant>,
+    dirty: bool,
+    discard_required: bool,
 }
 
 impl Session {
@@ -95,7 +110,10 @@ impl Session {
             root: self
                 .opened
                 .as_ref()
+                .filter(|_| !self.discard_required)
                 .map(|opened| summarize(&opened.vault.root)),
+            dirty: self.dirty,
+            discard_required: self.discard_required,
         }
     }
 
@@ -155,12 +173,79 @@ impl Session {
             vault,
             _lease: lease,
         });
+        self.last_activity = Some(Instant::now());
+        self.dirty = false;
+        self.discard_required = false;
         Ok(())
     }
 
-    pub fn lock(&mut self) {
+    pub fn edit(&mut self, change: Edit) -> Result<(), &'static str> {
+        self.expire(Instant::now());
+        if self.discard_required {
+            return Err("confirmation_required");
+        }
+        let opened = self.opened.as_mut().ok_or("locked")?;
+        edit::apply(&mut opened.vault.root, change)?;
+        self.dirty = true;
+        Ok(())
+    }
+
+    pub fn search(&self, query: &str) -> Result<Vec<EntryId>, &'static str> {
+        if self.discard_required {
+            return Err("confirmation_required");
+        }
+        let opened = self.opened.as_ref().ok_or("locked")?;
+        edit::search(&opened.vault.root, query)
+    }
+
+    /// The callback must perform verified encrypted persistence. Failure leaves
+    /// the in-memory changes dirty. No production writer exists on this base.
+    pub fn save_with(
+        &mut self,
+        save: impl FnOnce(&Vault) -> Result<(), &'static str>,
+    ) -> Result<(), &'static str> {
+        let opened = self.opened.as_ref().ok_or("locked")?;
+        save(&opened.vault)?;
+        self.dirty = false;
+        if self.discard_required {
+            self.lock(false)?;
+        }
+        Ok(())
+    }
+
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.dirty
+    }
+
+    pub fn activity(&mut self, now: Instant) {
+        self.expire(now);
+        if self.opened.is_some() && !self.discard_required {
+            self.last_activity = Some(now);
+        }
+    }
+
+    pub fn expire(&mut self, now: Instant) {
+        if self
+            .last_activity
+            .is_some_and(|last| now.saturating_duration_since(last) >= IDLE_TIMEOUT)
+        {
+            // Dirty state is hidden and frozen, not silently discarded.
+            // Full secret eviction requires a real encrypted save or consent.
+            let _ = self.lock(false);
+        }
+    }
+
+    pub fn lock(&mut self, discard_confirmed: bool) -> Result<(), &'static str> {
+        if self.dirty && !discard_confirmed {
+            self.discard_required = true;
+            return Err("confirmation_required");
+        }
         self.opened = None;
         self.key = None;
+        self.last_activity = None;
+        self.dirty = false;
+        self.discard_required = false;
+        Ok(())
     }
 }
 
@@ -230,7 +315,7 @@ mod tests {
         assert_eq!(root.entries[0].title, "Synthetic title");
         assert!(!released.load(Ordering::SeqCst));
         assert!(state.clear_key().is_err());
-        state.lock();
+        state.lock(false).unwrap();
         assert!(state.status().root.is_none());
         assert!(released.load(Ordering::SeqCst));
     }
@@ -272,5 +357,67 @@ mod tests {
         let mut vault = synthetic();
         vault.root.entries[0].fields[0].protected = true;
         assert_eq!(summarize(&vault.root).entries[0].title, "(untitled)");
+    }
+
+    #[test]
+    fn inactivity_lock_and_activity_reset() {
+        let mut state = session();
+        state
+            .unlock_with(Some(Zeroizing::new("synthetic".into())), |_, _, _| {
+                Ok((synthetic(), Box::new(())))
+            })
+            .unwrap();
+        let start = state.last_activity.unwrap();
+        state.activity(start + IDLE_TIMEOUT - Duration::from_secs(1));
+        state.expire(start + IDLE_TIMEOUT);
+        assert!(state.status().root.is_some());
+        state.expire(start + IDLE_TIMEOUT * 2);
+        assert!(state.status().root.is_none());
+    }
+
+    #[test]
+    fn crud_search_and_failed_save_preserve_changes() {
+        use crate::edit::{Change, FieldName};
+
+        let mut state = session();
+        state
+            .unlock_with(Some(Zeroizing::new("synthetic".into())), |_, _, _| {
+                Ok((synthetic(), Box::new(())))
+            })
+            .unwrap();
+        state
+            .edit(Edit::Create {
+                group: [0; 16],
+                id: [2; 16],
+                changes: vec![Change {
+                    field: FieldName::Title,
+                    value: Zeroizing::new("New synthetic".into()),
+                }],
+            })
+            .unwrap();
+        assert_eq!(state.search("NEW").unwrap(), vec![[2; 16]]);
+        state
+            .edit(Edit::Update {
+                id: [2; 16],
+                changes: vec![Change {
+                    field: FieldName::Title,
+                    value: Zeroizing::new("Changed".into()),
+                }],
+            })
+            .unwrap();
+        assert_eq!(state.search("changed").unwrap(), vec![[2; 16]]);
+        assert!(state.search("not-a-real-password").unwrap().is_empty());
+        state.edit(Edit::Delete { id: [1; 16] }).unwrap();
+        assert_eq!(state.search("").unwrap(), vec![[2; 16]]);
+        assert_eq!(state.save_with(|_| Err("storage_unavailable")), Err("storage_unavailable"));
+        assert!(state.has_unsaved_changes());
+        let start = state.last_activity.unwrap();
+        state.expire(start + IDLE_TIMEOUT);
+        assert!(state.status().root.is_none());
+        assert!(state.status().discard_required);
+        assert_eq!(state.lock(false), Err("confirmation_required"));
+        assert!(state.opened.is_some());
+        state.lock(true).unwrap();
+        assert!(state.opened.is_none());
     }
 }

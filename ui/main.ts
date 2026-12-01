@@ -1,6 +1,6 @@
 interface EntrySummary { title: string }
 interface GroupSummary { name: string; entries: EntrySummary[]; groups: GroupSummary[] }
-interface Status { vault_selected: boolean; key_selected: boolean; root: GroupSummary | null }
+interface Status { vault_selected: boolean; key_selected: boolean; root: GroupSummary | null; dirty: boolean; discard_required: boolean }
 type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 const invoke: Invoke = (window as unknown as { __TAURI__: { core: { invoke: Invoke } } }).__TAURI__.core.invoke;
 function element<T extends HTMLElement>(id: string): T {
@@ -19,7 +19,7 @@ const lock = element<HTMLButtonElement>('lock');
 const tree = element<HTMLDivElement>('tree');
 const message = element<HTMLParagraphElement>('message');
 let busy = false;
-let viewState: Status = { vault_selected: false, key_selected: false, root: null };
+let viewState: Status = { vault_selected: false, key_selected: false, root: null, dirty: false, discard_required: false };
 function renderGroup(group: GroupSummary): HTMLElement {
     const section = document.createElement('details');
     const summary = document.createElement('summary');
@@ -34,7 +34,7 @@ function renderGroup(group: GroupSummary): HTMLElement {
     return section;
 }
 function render(): void {
-    const opened = viewState.root !== null;
+    const opened = viewState.root !== null || viewState.discard_required;
     form.hidden = opened;
     vault.disabled = busy || opened;
     key.disabled = busy || opened;
@@ -46,6 +46,9 @@ function render(): void {
     vault.textContent = viewState.vault_selected ? 'Change vault' : 'Select vault';
     key.textContent = viewState.key_selected ? 'Change key file' : 'Select key file';
     tree.replaceChildren();
+    if (viewState.discard_required) {
+        tree.textContent = 'Unsaved changes retained. Confirm discard using Lock vault.';
+    }
     if (viewState.root !== null) {
         const root = renderGroup(viewState.root) as HTMLDetailsElement;
         root.open = true;
@@ -56,6 +59,7 @@ const errors: Record<string, string> = {
     storage_unavailable: 'Secure storage integration is not available in this build.',
     invalid_input: 'Select a vault and supply valid credentials.',
     invalid_vault: 'Unable to open the vault with these credentials.',
+    confirmation_required: 'Unsaved changes must be saved or explicitly discarded.',
     internal: 'Operation failed.'
 };
 async function action(command: string, args?: Record<string, unknown>): Promise<void> {
@@ -70,6 +74,7 @@ async function action(command: string, args?: Record<string, unknown>): Promise<
     } catch (error: unknown) {
         message.textContent = typeof error === 'string' && Object.hasOwn(errors, error)
             ? errors[error] : 'Operation failed.';
+        try { viewState = await invoke<Status>('vault_status'); } catch { /* remain redacted */ }
     } finally {
         password.value = '';
         busy = false;
@@ -79,7 +84,10 @@ async function action(command: string, args?: Record<string, unknown>): Promise<
 vault.addEventListener('click', () => void action('select_vault'));
 key.addEventListener('click', () => void action('select_key'));
 clearKey.addEventListener('click', () => void action('clear_key'));
-lock.addEventListener('click', () => void action('lock_vault'));
+lock.addEventListener('click', () => {
+    if (viewState.dirty && !window.confirm('Discard unsaved changes?')) return;
+    void action('lock_vault', { discardConfirmed: viewState.dirty });
+});
 usePassword.addEventListener('change', () => { password.value = ''; render(); });
 form.addEventListener('submit', event => {
     event.preventDefault();
@@ -88,5 +96,32 @@ form.addEventListener('submit', event => {
     password.value = '';
     void action('unlock_vault', { password: value });
 });
+// The Rust clock is authoritative. Polling alone never resets inactivity.
+let activity = false;
+for (const event of ['pointerdown', 'keydown']) {
+    document.addEventListener(event, e => {
+        if (e.isTrusted && viewState.root !== null) activity = true;
+    });
+}
+async function refresh(): Promise<void> {
+    if (busy || (viewState.root === null && !viewState.discard_required)) return;
+    busy = true;
+    const active = activity;
+    activity = false;
+    try {
+        const next = await invoke<Status>('vault_status', { activity: active });
+        const changed = (next.root === null) !== (viewState.root === null)
+            || next.discard_required !== viewState.discard_required;
+        viewState = next;
+        if (changed) render();
+    } catch {
+        viewState = { ...viewState, root: null };
+        render();
+        message.textContent = 'Vault status unavailable.';
+    } finally {
+        busy = false;
+    }
+}
+window.setInterval(() => void refresh(), 1000);
 render();
 void action('vault_status');
