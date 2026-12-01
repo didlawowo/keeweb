@@ -115,7 +115,9 @@ impl VaultWriter for KeepassWriter {
         // representation. T2's upstream decompression limitation still applies.
         let original = read(source, key.clone(), limits).map_err(WriteError::Read)?;
         if lossy_protected_group(&original.root) {
-            return Err(WriteError::XmlLoss("Entry/String/Value (ambiguous protected UTF-8)".into()));
+            return Err(WriteError::XmlLoss(
+                "Entry/String/Value (ambiguous protected UTF-8)".into(),
+            ));
         }
         drop(original);
         let bytes = catch_unwind(AssertUnwindSafe(|| encode(source, key, edit, limits)))
@@ -125,7 +127,10 @@ impl VaultWriter for KeepassWriter {
 }
 
 fn lossy_protected_entry(entry: &crate::Entry) -> bool {
-    entry.fields.iter().any(|field| field.protected && field.value.contains('\u{fffd}'))
+    entry
+        .fields
+        .iter()
+        .any(|field| field.protected && field.value.contains('\u{fffd}'))
         || entry.history.iter().any(lossy_protected_entry)
 }
 
@@ -173,7 +178,8 @@ fn encode(
         return Err(WriteError::Verification);
     }
     read(&bytes, key.clone(), limits).map_err(WriteError::Read)?;
-    let original_xml = Database::get_xml(&mut &*source, key.clone())
+    let mut original_source = source;
+    let original_xml = Database::get_xml(&mut original_source, key.clone())
         .map_err(|_| WriteError::Verification)?;
     let candidate_xml = Database::get_xml(&mut bytes.as_slice(), key.clone())
         .map_err(|_| WriteError::Verification)?;
