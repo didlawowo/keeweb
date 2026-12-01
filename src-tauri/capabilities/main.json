@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "Local main window only; dialogs are invoked by Rust, not the WebView",
+  "windows": ["main"],
+  "permissions": [
+    "allow-vault-status",
+    "allow-select-vault",
+    "allow-select-key",
+    "allow-clear-key",
+    "allow-unlock-vault",
+    "allow-lock-vault"
+  ]
+}

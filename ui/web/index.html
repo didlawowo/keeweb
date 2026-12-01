@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KeeWeb</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="main.js"></script>
+</head>
+<body>
+  <main>
+    <header><h1>KeeWeb</h1><button id="lock" type="button" disabled>Lock vault</button></header>
+    <form id="unlock" autocomplete="off">
+      <h2>Open a local vault</h2>
+      <p><button id="select-vault" type="button">Select vault</button></p>
+      <p><label><input id="use-password" type="checkbox" checked> Use password</label></p>
+      <p><label for="password">Master password</label><input id="password" type="password" autocomplete="off" maxlength="4096"></p>
+      <p><button id="select-key" type="button">Select key file</button> <button id="clear-key" type="button" disabled>Clear key file</button></p>
+      <button id="open" type="submit" disabled>Unlock</button>
+    </form>
+    <p id="message" role="status" aria-live="polite"></p>
+    <div id="tree" aria-label="Vault groups and entries"></div>
+    <footer>Local only. A compromised device can read unlocked data.</footer>
+  </main>
+</body>
+</html>

@@ -21,9 +21,15 @@ jobs:
           persist-credentials: false
       - name: Install pinned Rust toolchain
         run: |
-          rustup toolchain install 1.92.0 --profile minimal --component rustfmt --component clippy
+          rustup toolchain install 1.94.0 --profile minimal --component rustfmt --component clippy
           rustup show
           cargo --version
+      - name: Install Tauri system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            patchelf libssl-dev file
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
