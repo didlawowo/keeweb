@@ -3,8 +3,10 @@
 #![forbid(unsafe_code)]
 
 mod atomic;
+mod lease;
 
-pub use atomic::write_new_with;
+pub use atomic::{replace_with, write_new_with};
+pub use lease::FileLease;
 
 #[cfg(test)]
 mod tests {
