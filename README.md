@@ -1,101 +1,46 @@
-# Free cross-platform password manager compatible with KeePass
+# KeeWeb — réécriture Rust
 
-This webapp is a browser and desktop password manager compatible with KeePass databases. It doesn't require any server or additional resources.
-The app can run either in browser, or as a desktop app.
+Gestionnaire de mots de passe compatible KeePass, local-first, avec trois usages :
+client natif de bureau, sauvegarde/restauration de coffres chiffrés, extension Chrome.
 
-![screenshot](img/screenshot.png)
+Le fork JS/Electron d'origine n'est plus développé ici : il reste consultable sur
+`master` et sur `reference/keeweb-origine`, figé au commit `e6df2162` du 9 juin 2022
+(base du fork). Aucun code postérieur à cette base n'est repris.
 
-## Quick Links
+## État
 
-Apps: [Web](https://app.keeweb.info/), [Desktop](https://github.com/keeweb/keeweb/releases/latest)  
-Timeline: [Release Notes](release-notes.md), [TODO](https://github.com/keeweb/keeweb/wiki/TODO)  
-On one page: [Features](https://keeweb.info/#features), [FAQ](https://github.com/keeweb/keeweb/wiki/FAQ)  
-Website: [keeweb.info](https://keeweb.info)  
-Twitter: [kee_web](https://twitter.com/kee_web)  
-Donate: [OpenCollective](https://opencollective.com/keeweb#support), [GitHub](https://github.com/sponsors/antelle)  
+| Composant | État |
+|---|---|
+| `crates/vault-core` | lecture KDBX 3.1/4.0/4.1 ; écriture en cours |
+| `crates/vault-storage` | écriture atomique, permissions privées |
+| `crates/vault-backup` | snapshots chiffrés, rétention, restauration non destructive |
+| `crates/vault-protocol` | contrats IPC v1, validation stricte |
+| `crates/vault-security` | appairage, types de secrets zéroïsés |
+| application Tauri (`src-tauri/`, `ui/`) | en cours |
+| extension Chrome | à venir |
 
-## Status
+La conception (ADR, architecture, modèle de menaces, contrats) est dans
+[`docs/rewrite/`](docs/rewrite/). Le suivi du chantier est l'epic #6.
 
-The app is quite stable now. Basic stuff, as well as more advanced operations, should be rather reliable.  
-Looking for a new maintainer, see [#2022](https://github.com/keeweb/keeweb/issues/2022)
+## Construire et tester
 
-## Self-hosting
-
-Everything you need to host this app on your server is any static file server. The app is a single HTML file + a service worker (optionally; for offline access).
-You can download the latest distribution files from [gh-pages](https://github.com/keeweb/keeweb/archive/gh-pages.zip) branch.  
-
-If you are using Docker:
-
-1. put your dh.pem, cert.pem, key.pem to /etc/nginx/external/ 
-2. run this script:
-```bash
-docker run --name keeweb -d -p 443:443 -p 80:80 -v $EXT_DIR:/etc/nginx/external/ antelle/keeweb
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
 ```
 
-To make Dropbox work in your self-hosted app, [go to this Wiki page](https://github.com/keeweb/keeweb/wiki/Dropbox-and-GDrive).
+Les tests du parseur utilisent des coffres synthétiques. Pour les générer :
 
-## Building
-
-The easiest way to clone all KeeWeb repos is:
-```bash
-curl https://raw.githubusercontent.com/keeweb/keeweb/develop/dev-env.sh | bash -
+```sh
+npm install --prefix fixtures --ignore-scripts --no-package-lock --no-audit --no-fund
+node fixtures/generate.cjs
 ```
 
-The app can be built with grunt: `grunt` (html files will be in `dist/`).  
-Desktop apps are built with `grunt desktop`. This requires some magic and currently works only on CI, 
-you can find more details in [the GitHub Actions workflow](.github/workflows/build.yaml).  
+Détail dans [`fixtures/README.md`](fixtures/README.md). Aucun coffre réel ne sert de
+test.
 
-To run the desktop (electron) app without building an installer, build the app with `grunt` and start it this way:
-```bash
-npm run dev
-npm run electron
-```
+## Branches
 
-For debug build:
-
-1. run `npm run dev`
-2. open `http://localhost:8085`
-
-To build desktop apps, use these goals, the result can be found in `tmp`:
-
-```
-npm run dev-desktop-macos
-npm run dev-desktop-windows
-npm run dev-desktop-linux
-```
-
-## Contributing
-
-Please read contribution guidelines [for pull requests](.github/PULL_REQUEST_TEMPLATE.md).  
-Here's a [list of issues](https://github.com/keeweb/keeweb/labels/help%20wanted) where your help would be very welcome.
-Also you can help by [translating KeeWeb](https://keeweb.oneskyapp.com) to your language.  
-
-Other ways of contribution can be found [on this page](CONTRIBUTING.md).
-
-#### Important notes for pull requests
-
-- please branch from `develop`, not `master`
-- don't edit translation files except base.json, they will be replaced
-
-## Donations
-
-KeeWeb is not free to develop. It takes time, requires paid code signing certificates and domains.  
-You can help the project or say "thank you" with this button:  
-[<img src="https://opencollective.com/keeweb/tiers/backer.svg?avatarHeight=42&width=880" alt="OpenCollective">](https://opencollective.com/keeweb#support)
-
-You can also sponsor the developer directly [on GitHub](https://github.com/sponsors/antelle).  
-
-Please note: donation does not imply any type of service contract.  
-
-## Thank you
-
-Notable contributions to KeeWeb:
-
-- Florian Reuschel ([@Loilo](https://github.com/Loilo)): [German translation](https://keeweb.oneskyapp.com/collaboration/translate/project/project/173183/language/550)
-- Dennis Ploeger ([@dploeger](https://github.com/dploeger)): [auto-type improvements](https://github.com/keeweb/keeweb/pulls?q=is%3Apr+is%3Aclosed+author%3Adploeger)
-- Hackmanit ([hackmanit.de](https://www.hackmanit.de)): [penetration test](https://www.hackmanit.de/en/blog-en/104-pro-bono-penetration-test-keeweb)
-- Peter Bittner ([@bittner](https://github.com/bittner)): [Wikipedia article](https://en.wikipedia.org/wiki/KeeWeb)
-
-## License
-
-[MIT](https://github.com/keeweb/keeweb/blob/master/LICENSE)
+- `rewrite/rust` : branche par défaut, chantier Rust.
+- `master`, `reference/keeweb-origine` : code historique JS/Electron, non modifié.
