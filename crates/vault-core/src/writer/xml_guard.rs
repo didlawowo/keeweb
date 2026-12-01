@@ -309,7 +309,9 @@ fn compare(
             let edit_value = active_entry
                 && source.name == "String"
                 && item.name == "Value"
-                && context.edit.is_some_and(|e| child_text(source, "Key") == Some(e.name));
+                && context
+                    .edit
+                    .is_some_and(|e| child_text(source, "Key") == Some(e.name));
             compare(item, other, &child_path, context, active, edit_value)?;
         }
     }
