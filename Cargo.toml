@@ -16,4 +16,5 @@ rust-version = "1.92"
 publish = false
 
 [workspace.lints.rust]
+# Inherited by every workspace crate; stronger than deny, no local override.
 unsafe_code = "forbid"
