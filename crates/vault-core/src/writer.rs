@@ -1,8 +1,10 @@
-//! Provisional KDBX 4.x write boundary. The storage layer owns publication.
+//! KDBX 4.x write boundary. The storage layer owns publication.
 //!
 //! The full upstream database is retained rather than reconstructing it from
-//! the read-only domain projection. Equality after reopening covers everything
-//! represented by keepass, not arbitrary XML that its parser discards.
+//! the read-only domain projection. The authenticated XML is also compared
+//! before staging so unsupported XML cannot be silently discarded.
+
+mod xml_guard;
 
 use std::{
     fs::{self, OpenOptions},
@@ -16,13 +18,15 @@ use keepass::Database;
 
 use crate::{inspect_header, read, DatabaseKey, EntryId, ReadError, ReadLimits, Version};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WriteError {
     Read(ReadError),
     UnsupportedVersion,
     MissingField,
     Encoding,
     Verification,
+    /// A structural XML path (names only, never field values).
+    XmlLoss(String),
     Io,
 }
 
@@ -34,6 +38,7 @@ impl std::fmt::Display for WriteError {
             Self::MissingField => "KDBX edit target not found",
             Self::Encoding => "KDBX encoding failed",
             Self::Verification => "KDBX verification failed",
+            Self::XmlLoss(path) => return write!(f, "KDBX XML cannot be preserved: {path}"),
             Self::Io => "KDBX temporary file error",
         })
     }
@@ -89,8 +94,8 @@ pub trait VaultWriter {
     ) -> Result<Candidate, WriteError>;
 }
 
-/// Experimental implementation; opaque XML extensions not represented by
-/// keepass are not covered by its semantic equality check.
+/// Refuses any original XML content that cannot be verified against the
+/// candidate, in addition to the complete model equality check.
 pub struct KeepassWriter;
 
 impl VaultWriter for KeepassWriter {
@@ -108,11 +113,25 @@ impl VaultWriter for KeepassWriter {
         }
         // Reuse T2's input framing and model bounds before parsing the full
         // representation. T2's upstream decompression limitation still applies.
-        read(source, key.clone(), limits).map_err(WriteError::Read)?;
+        let original = read(source, key.clone(), limits).map_err(WriteError::Read)?;
+        if lossy_protected_group(&original.root) {
+            return Err(WriteError::XmlLoss("Entry/String/Value (ambiguous protected UTF-8)".into()));
+        }
+        drop(original);
         let bytes = catch_unwind(AssertUnwindSafe(|| encode(source, key, edit, limits)))
             .map_err(|_| WriteError::Encoding)??;
         Candidate::stage(destination, &bytes)
     }
+}
+
+fn lossy_protected_entry(entry: &crate::Entry) -> bool {
+    entry.fields.iter().any(|field| field.protected && field.value.contains('\u{fffd}'))
+        || entry.history.iter().any(lossy_protected_entry)
+}
+
+fn lossy_protected_group(group: &crate::Group) -> bool {
+    group.entries.iter().any(lossy_protected_entry)
+        || group.groups.iter().any(lossy_protected_group)
 }
 
 fn encode(
@@ -154,6 +173,11 @@ fn encode(
         return Err(WriteError::Verification);
     }
     read(&bytes, key.clone(), limits).map_err(WriteError::Read)?;
+    let original_xml = Database::get_xml(&mut &*source, key.clone())
+        .map_err(|_| WriteError::Verification)?;
+    let candidate_xml = Database::get_xml(&mut bytes.as_slice(), key.clone())
+        .map_err(|_| WriteError::Verification)?;
+    xml_guard::verify(&original_xml, &candidate_xml, edit, limits.max_model_bytes)?;
     let reopened = Database::parse(&bytes, key).map_err(|_| WriteError::Verification)?;
     // No assert_eq!: the upstream Debug representation may include values.
     if db != reopened {
