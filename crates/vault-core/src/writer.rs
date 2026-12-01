@@ -58,6 +58,12 @@ pub struct Candidate {
 }
 
 impl Candidate {
+    /// Stage already verified, encrypted bytes from an alternative backend.
+    /// The caller must authenticate and verify them before calling this method.
+    pub fn stage(destination: &Path, encrypted: &[u8]) -> Result<Self, WriteError> {
+        write_candidate(destination, encrypted)
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -107,7 +113,7 @@ impl VaultWriter for KeepassWriter {
             encode(source, key, edit, limits)
         }))
         .map_err(|_| WriteError::Encoding)??;
-        write_candidate(destination, &bytes)
+        Candidate::stage(destination, &bytes)
     }
 }
 
@@ -117,10 +123,8 @@ fn encode(
     edit: Option<&FieldEdit<'_>>,
     limits: &ReadLimits,
 ) -> Result<Vec<u8>, WriteError> {
-    let mut db =
-        Database::parse(source, key.clone()).map_err(|_| WriteError::Encoding)?;
-    db.upgrade()
-        .map_err(|_| WriteError::UnsupportedVersion)?;
+    let mut db = Database::parse(source, key.clone()).map_err(|_| WriteError::Encoding)?;
+    db.upgrade().map_err(|_| WriteError::UnsupportedVersion)?;
 
     if let Some(edit) = edit {
         if edit.value.len() > limits.max_model_bytes {
@@ -163,9 +167,7 @@ fn encode(
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 fn write_candidate(destination: &Path, bytes: &[u8]) -> Result<Candidate, WriteError> {
-    if destination.file_name().is_none() {
-        return Err(WriteError::Io);
-    }
+    let name = destination.file_name().ok_or(WriteError::Io)?;
     let parent = destination
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
@@ -173,7 +175,7 @@ fn write_candidate(destination: &Path, bytes: &[u8]) -> Result<Candidate, WriteE
     for _ in 0..128 {
         let serial = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
         let path = parent.join(format!(".keeweb-write-{}-{serial}.tmp", std::process::id()));
-        if path == destination {
+        if path.file_name() == Some(name) {
             continue;
         }
         let mut options = OpenOptions::new();
