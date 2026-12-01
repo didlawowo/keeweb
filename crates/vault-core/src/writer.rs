@@ -179,8 +179,8 @@ fn encode(
     }
     read(&bytes, key.clone(), limits).map_err(WriteError::Read)?;
     let mut original_source = source;
-    let original_xml =
-        Database::get_xml(&mut original_source, key.clone()).map_err(|_| WriteError::Verification)?;
+    let original_xml = Database::get_xml(&mut original_source, key.clone())
+        .map_err(|_| WriteError::Verification)?;
     let candidate_xml = Database::get_xml(&mut bytes.as_slice(), key.clone())
         .map_err(|_| WriteError::Verification)?;
     xml_guard::verify(&original_xml, &candidate_xml, edit, limits.max_model_bytes)?;
