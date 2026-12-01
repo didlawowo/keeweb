@@ -204,7 +204,10 @@ fn authenticated_xml_loss_is_rejected() -> Result<(), Box<dyn std::error::Error>
             Err(error) => error,
             Ok(_) => return Err("unpreservable XML was accepted".into()),
         };
-        assert!(matches!(&error, WriteError::XmlLoss(path) if path.contains(expected_path)), "{error}");
+        assert!(
+            matches!(&error, WriteError::XmlLoss(path) if path.contains(expected_path)),
+            "{error}"
+        );
         assert!(error.to_string().contains(expected_path));
         assert!(fs::read(&target)? == source);
         assert_eq!(fs::read_dir(&dir.0)?.count(), before);
@@ -225,7 +228,10 @@ fn authenticated_xml_loss_is_rejected() -> Result<(), Box<dyn std::error::Error>
     let edited = writer.prepare(&source, key(), Some(&edit), &target, &limits)?;
     let vault = read(&fs::read(edited.path())?, key(), &limits)?;
     let entry = vault.root.entries.first().ok_or("missing entry")?;
-    assert!(entry.fields.iter().any(|f| f.name == edit.name && f.value == edit.value));
+    assert!(entry
+        .fields
+        .iter()
+        .any(|f| f.name == edit.name && f.value == edit.value));
     assert!(fs::read(&target)? == source);
     Ok(())
 }
