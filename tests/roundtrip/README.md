@@ -11,15 +11,20 @@ file. No real vault or credential is needed.
 The writer obtains authenticated source and candidate XML using
 `Database::get_xml`. It compares the source elements, attributes and leaf
 values to the candidate before staging any file. The comparison retains
-multiplicity and the order of repeated non-map elements. Entry string/binary
+multiplicity, the order of repeated non-map elements and the relative order
+of groups and entries. Entry string/binary
 fields and custom data, custom icons and deleted objects are matched by their
 keys/UUIDs rather than map iteration order. Attribute ordering, entity spelling,
 indentation between elements and serializer-added defaults are not treated as
 data loss. Only the requested existing entry field may change. The encrypted
-inner stream changes on each save: known protected String/Value text is
+inner stream changes on each save: the known protection flag's equivalent
+boolean spellings are normalized; known protected String/Value text is
 checked via the full reopened database's plaintext model rather than comparing
 randomized ciphertext. Ambiguous replacement characters in protected source
 values are refused because keepass decodes these with UTF-8 loss replacement.
+A history preceding protected current fields is also refused if it contains
+protected data: keepass consumes the current fields first, so that ordering
+cannot safely use its decrypted model as proof.
 
 An original node, attribute or value that cannot be matched yields
 `WriteError::XmlLoss`, with the structural path (element/attribute names,
@@ -72,7 +77,7 @@ and protected current field. Remove the temporary output directory afterwards.
 
 The pinned keepass 0.18.5 supports saving only KDBX 4.1. KDBX 4.0 inputs are
 upgraded explicitly if preservation can be verified; writing a 4.0 output is
-not implemented. KDBX 3.1 input is refused. Coffers that cannot be verified
+not implemented. KDBX 3.1 input is refused. Vaults that cannot be verified
 against the rewritten XML cannot be saved using this writer. Files rejected
 by the upstream parser are also refused. The candidate API deliberately does
 not rename over the destination; storage owns the external-change check,
