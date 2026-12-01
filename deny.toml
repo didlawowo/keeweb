@@ -1,0 +1,51 @@
+# Product dependency policy (docs/rewrite/etude-bibliotheques.md).
+# Exceptions are limited to the exact versions in the integration lockfile.
+# Review date for the following baseline exceptions: 2027-01-01.
+[graph]
+all-features = true
+
+[advisories]
+unmaintained = "all"
+unsound = "all"
+ignore = [
+    # 2026-12-01: keepass 0.18.5 requires chrono 0.4.45; this is a
+    # non-maintenance advisory, not a vulnerability, with no fixed release.
+    # Revisit with the KDBX owner; expiration is enforced by cargo-deny.
+    { id = "RUSTSEC-2026-0543", reason = "2026-12-01: transitive chrono dependency of keepass; no fixed upgrade available; review with vault-core owner", expiry = "2027-01-01" },
+]
+
+[licenses]
+allow = ["MIT", "Apache-2.0"]
+confidence-threshold = 0.93
+exceptions = [
+    # 2026-12-01: permissive BSD-3-Clause; subtle provides constant-time
+    # comparisons for vault-security. Preserve notices in distribution.
+    { crate = "subtle@2.6.1", allow = ["BSD-3-Clause"] },
+    # 2026-12-01: Unicode-3.0 covers identifier data in the proc-macro
+    # toolchain; permissive notice requirement, no copyleft.
+    { crate = "unicode-ident@1.0.27", allow = ["Unicode-3.0"] },
+]
+# 2026-12-01: this is a third-party dependency policy, not a license grant
+# for our own unpublished workspace members (publish = false).
+# Their license metadata belongs to the workspace owner.
+private = { ignore = true }
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+# 2026-12-01: allow Cargo's versionless local path edges for unpublished
+# workspace crates; remote sources remain subject to the source policy.
+allow-wildcard-paths = true
+skip = [
+    # 2026-12-01: rust-argon2 3.0.0 requires base64 0.22, while keepass
+    # requires 0.23; resolve upstream rather than modify the product here.
+    { crate = "base64@0.22.1", reason = "2026-12-01: rust-argon2 vs keepass incompatible requirements; review 2027-01-01" },
+    # 2026-12-01: zeroize_derive and Windows bindings still use syn 2,
+    # whereas serde_derive and thiserror-impl use syn 3.
+    { crate = "syn@2.0.119", reason = "2026-12-01: proc-macro ecosystem transition; review 2027-01-01" },
+]
+skip-tree = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
