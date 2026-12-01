@@ -177,3 +177,55 @@ fn export_for_keepassxc() -> Result<(), Box<dyn std::error::Error>> {
     fs::hard_link(candidate.path(), &target)?;
     Ok(())
 }
+
+#[test]
+fn authenticated_xml_loss_is_rejected() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = TestDir::new()?;
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let status = std::process::Command::new("node")
+        .arg(root.join("tests/roundtrip/generate.cjs"))
+        .arg(&dir.0)
+        .status()?;
+    assert!(status.success());
+    let limits = ReadLimits::default();
+    let writer = KeepassWriter;
+    for (name, expected_path) in [
+        ("unknown_element", "VendorExtension"),
+        ("unknown_attribute", "@VendorFlag"),
+        ("unknown_custom_data", "VendorExtra"),
+        ("lost_value", "DataTransferObfuscation"),
+    ] {
+        let target = dir.0.join(format!("{name}.kdbx"));
+        let source = fs::read(&target)?;
+        // Prove the fixture is authenticated and accepted by the T2 parser.
+        read(&source, key(), &limits)?;
+        let before = fs::read_dir(&dir.0)?.count();
+        let error = match writer.prepare(&source, key(), None, &target, &limits) {
+            Err(error) => error,
+            Ok(_) => return Err("unpreservable XML was accepted".into()),
+        };
+        assert!(matches!(&error, WriteError::XmlLoss(path) if path.contains(expected_path)), "{error}");
+        assert!(error.to_string().contains(expected_path));
+        assert!(fs::read(&target)? == source);
+        assert_eq!(fs::read_dir(&dir.0)?.count(), before);
+    }
+
+    let target = dir.0.join("representable.kdbx");
+    let source = fs::read(&target)?;
+    let candidate = writer.prepare(&source, key(), None, &target, &limits)?;
+    let written = fs::read(candidate.path())?;
+    assert!(Database::parse(&source, key())? == Database::parse(&written, key())?);
+    let vault = read(&source, key(), &limits)?;
+    let entry = vault.root.entries.first().ok_or("missing entry")?;
+    let edit = FieldEdit {
+        entry: entry.id,
+        name: "VendorField",
+        value: "edited & <synthetic>",
+    };
+    let edited = writer.prepare(&source, key(), Some(&edit), &target, &limits)?;
+    let vault = read(&fs::read(edited.path())?, key(), &limits)?;
+    let entry = vault.root.entries.first().ok_or("missing entry")?;
+    assert!(entry.fields.iter().any(|f| f.name == edit.name && f.value == edit.value));
+    assert!(fs::read(&target)? == source);
+    Ok(())
+}
