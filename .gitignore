@@ -1,22 +1,17 @@
-workspace.xml
-misc.xml
+# macOS
 .DS_Store
+
+# Rust
+/target/
+
+# Fixtures synthétiques générées (voir fixtures/README.md)
+/fixtures/generated/
 node_modules/
-*.log
-/dist/
-tmp/
-coverage/
-keys
-*.user
-bin/
-obj/
-*.xcworkspace/
-xcuserdata/
-*.suo
+
+# Éditeurs
 .idea/
 .vscode/
 *.iml
-test/dist/
 
-/target/
-/fixtures/generated/
+# Journaux
+*.log

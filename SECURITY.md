@@ -1,11 +1,23 @@
-# Security Policy
+# Sécurité
 
-## Supported Versions
+## Signaler une vulnérabilité
 
-Only the latest version of the product is supported. This version can be accessed at https://app.keeweb.info 
-and downloaded from https://keeweb.info or GitHub releases ([latest release link](https://github.com/keeweb/keeweb/releases/latest)).
+Utiliser les *Security Advisories* privées de ce dépôt GitHub
+(`Security` → `Report a vulnerability`). Ne pas ouvrir d'issue publique pour une
+vulnérabilité non corrigée, et ne jamais joindre un coffre réel.
 
-## Reporting a Vulnerability
+Le canal public reste disponible pour les questions générales et les défauts qui ne
+sont pas sensibles.
 
-We would appreciate [responsible disclosure](https://en.wikipedia.org/wiki/Responsible_disclosure).
-If you would like to report a vulnerability, the preferred way to do so is [contacting the developer directly](mailto:antelle.net@gmail.com).
+## Périmètre
+
+Le code Rust du dépôt, l'application Tauri et l'extension Chrome. Le code JS/Electron
+historique n'est plus maintenu ici ; il est conservé sur `master` et
+`reference/keeweb-origine` à titre de référence.
+
+## Règles attendues dans les contributions
+
+- Aucun coffre réel ni secret dans un test, une issue ou une capture.
+- Aucune primitive cryptographique écrite à la main : le format KDBX passe par la crate
+  `keepass`, les secrets par `zeroize`/`secrecy`.
+- Pas de `unsafe` sans exception documentée et revue.
