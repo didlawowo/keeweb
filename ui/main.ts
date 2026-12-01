@@ -128,7 +128,7 @@ function render(): void {
         search.value = '';
         matches = null;
     }
-    if (pending) tree.textContent = 'Unsaved changes retained. Confirm discard using Lock vault.';
+    if (pending) tree.textContent = 'Unsaved changes retained. Save or confirm discard using Lock vault.';
     if (viewState.root) tree.append(renderGroup(viewState.root));
 }
 async function loadStatus(): Promise<void> {
@@ -173,7 +173,13 @@ async function applySearch(): Promise<void> {
     if (!viewState.root) return;
     matches = search.value ? new Set((await invoke<Id[]>('search_entries', { query: search.value })).map(id => id.join(','))) : null;
 }
-search.addEventListener('change', () => void run(applySearch));
+element('search-button').addEventListener('click', () => void run(applySearch));
+search.addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+        event.preventDefault();
+        void run(applySearch);
+    }
+});
 editor.addEventListener('submit', event => {
     event.preventDefault();
     if (!target || busy) return;
@@ -246,18 +252,23 @@ form.addEventListener('submit', event => {
     password.value = '';
     void action('unlock_vault', { password: value });
 });
+// All copies from an open vault must go through the native TTL policy.
+for (const event of ['copy', 'cut']) {
+    document.addEventListener(event, e => { if (viewState.root) e.preventDefault(); });
+}
 for (const event of ['pointerdown', 'keydown']) {
     document.addEventListener(event, e => { if (e.isTrusted && viewState.root !== null) activity = true; });
 }
 async function refresh(): Promise<void> {
-    if (busy || (!viewState.root && !viewState.discard_required)) return;
+    if (busy) return;
     busy = true;
     const active = activity;
     activity = false;
     let changed = false;
     try {
         const next = await invoke<Status>('vault_status', { activity: active });
-        changed = (next.root === null) !== (viewState.root === null) || next.discard_required !== viewState.discard_required;
+        changed = (next.root === null) !== (viewState.root === null) || next.discard_required !== viewState.discard_required
+            || next.dirty !== viewState.dirty || next.vault_selected !== viewState.vault_selected || next.key_selected !== viewState.key_selected;
         viewState = next;
     } catch (error) {
         viewState = { ...viewState, root: null };

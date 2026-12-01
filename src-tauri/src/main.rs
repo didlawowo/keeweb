@@ -95,12 +95,13 @@ async fn lock_vault(discard_confirmed: Option<bool>, app: AppHandle) -> CommandR
         let result = {
             let state = app.state::<Mutex<Session>>();
             let mut session = state.lock().map_err(|_| "internal")?;
-            session.lock(discard_confirmed.unwrap_or(false))?;
-            session.status()
+            session
+                .lock(discard_confirmed.unwrap_or(false))
+                .map(|_| session.status())
         };
         let clipboard = app.state::<Mutex<NativePolicy>>();
-        clipboard.try_lock().map_err(|_| "internal")?.tick(false)?;
-        Ok(result)
+        let cleared = clipboard.try_lock().map_err(|_| "internal")?.tick(false);
+        result.and_then(|status| cleared.map(|_| status))
     })
     .await
 }
@@ -195,7 +196,7 @@ async fn set_clipboard_enabled(enabled: bool, app: AppHandle) -> Result<(), &'st
 }
 
 fn main() {
-    if tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Mutex::new(Session::default()))
         .manage(Mutex::new(NativePolicy::default()))
@@ -203,14 +204,18 @@ fn main() {
             let handle = app.handle().clone();
             let _ = std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_secs(1));
+                // Session expiry remains independent of the GUI event loop.
+                let state = handle.state::<Mutex<Session>>();
+                if let Ok(mut session) = state.lock() {
+                    session.expire(Instant::now());
+                };
                 let app = handle.clone();
                 let _ = handle.run_on_main_thread(move || {
                     let active = {
                         let state = app.state::<Mutex<Session>>();
-                        let Ok(mut session) = state.try_lock() else {
+                        let Ok(session) = state.try_lock() else {
                             return;
                         };
-                        session.expire(Instant::now());
                         session.is_active()
                     };
                     let clipboard = app.state::<Mutex<NativePolicy>>();
@@ -255,9 +260,28 @@ fn main() {
             copy_entry,
             set_clipboard_enabled
         ])
-        .run(tauri::generate_context!())
-        .is_err()
-    {
+        .build(tauri::generate_context!());
+    let Ok(app) = app else {
         std::process::exit(1);
-    }
+    };
+    app.run(|handle, event| {
+        if let tauri::RunEvent::ExitRequested { api, .. } = event {
+            let state = handle.state::<Mutex<Session>>();
+            if state
+                .lock()
+                .map_or(true, |session| session.has_unsaved_changes())
+            {
+                api.prevent_exit();
+            } else {
+                let clipboard = handle.state::<Mutex<NativePolicy>>();
+                let result = clipboard
+                    .try_lock()
+                    .map_err(|_| "internal")
+                    .and_then(|mut policy| policy.tick(false));
+                if result.is_err() {
+                    api.prevent_exit();
+                }
+            }
+        }
+    });
 }

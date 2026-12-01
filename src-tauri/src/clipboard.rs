@@ -255,4 +255,25 @@ mod tests {
             Err("clipboard_disabled")
         );
     }
+
+    #[test]
+    fn new_copy_gets_its_own_deadline_and_lock_clears_early() {
+        let mut policy = Policy::default();
+        let mut clipboard = Fake::default();
+        let now = Instant::now();
+        policy
+            .copy(&mut clipboard, Zeroizing::new("first synthetic".into()), now)
+            .unwrap();
+        policy
+            .copy(
+                &mut clipboard,
+                Zeroizing::new("second synthetic".into()),
+                now + Duration::from_secs(20),
+            )
+            .unwrap();
+        policy.expire(&mut clipboard, now + DEFAULT_TTL).unwrap();
+        assert_eq!(clipboard.text, "second synthetic");
+        policy.clear(&mut clipboard).unwrap();
+        assert!(clipboard.text.is_empty());
+    }
 }

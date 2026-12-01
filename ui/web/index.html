@@ -9,7 +9,7 @@
 </head>
 <body>
   <main>
-    <header><h1>KeeWeb</h1><button id="lock" type="button" disabled>Lock vault</button></header>
+    <header><h1>KeeWeb</h1><button id="save" type="button" disabled>Save vault</button><button id="lock" type="button" disabled>Lock vault</button></header>
     <form id="unlock" autocomplete="off">
       <h2>Open a local vault</h2>
       <p><button id="select-vault" type="button">Select vault</button></p>
@@ -21,12 +21,12 @@
     <p id="message" role="status" aria-live="polite"></p>
     <section id="workspace" hidden>
       <label>Search <input id="search" maxlength="1024" autocomplete="off"></label>
-      <button id="save" type="button">Save vault</button>
+      <button id="search-button" type="button">Search</button>
       <label><input id="clipboard-enabled" type="checkbox" checked> Allow clipboard copy (30 s)</label>
       <p id="dirty" role="status"></p>
       <form id="editor" hidden autocomplete="off">
         <h2 id="editor-title">Entry</h2>
-        <p>Protected values are not loaded. Change only fields you intend to replace.</p>
+        <p>Protected values are not loaded. Change only fields you intend to replace. Unapplied drafts are cleared on automatic lock.</p>
         <div id="fields"></div>
         <label>Password length <input id="length" type="number" min="12" max="128" value="24"></label>
         <button id="generate" type="button">Generate password</button>

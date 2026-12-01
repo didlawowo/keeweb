@@ -2,7 +2,8 @@
 const invoke = window.__TAURI__.core.invoke;
 function element(id) {
     const node = document.getElementById(id);
-    if (!node) throw new Error('Missing UI element');
+    if (!node)
+        throw new Error('Missing UI element');
     return node;
 }
 const form = element('unlock');
@@ -38,8 +39,10 @@ for (const field of labels) {
     input.autocomplete = 'off';
     input.maxLength = 65536;
     input.addEventListener('input', () => touched.add(field));
-    input.addEventListener('copy', e => { if (input.type === 'password') e.preventDefault(); });
-    input.addEventListener('cut', e => { if (input.type === 'password') e.preventDefault(); });
+    input.addEventListener('copy', e => { if (input.type === 'password')
+        e.preventDefault(); });
+    input.addEventListener('cut', e => { if (input.type === 'password')
+        e.preventDefault(); });
     label.append(input);
     element('fields').append(label, document.createElement('p'));
     inputs.set(field, input);
@@ -88,7 +91,8 @@ function renderGroup(group) {
     add.addEventListener('click', () => void openEditor(group.id, true));
     section.append(add);
     for (const entry of group.entries) {
-        if (matches && !matches.has(entry.id.join(','))) continue;
+        if (matches && !matches.has(entry.id.join(',')))
+            continue;
         const row = document.createElement('p');
         const button = document.createElement('button');
         button.type = 'button';
@@ -97,7 +101,8 @@ function renderGroup(group) {
         row.append(button);
         section.append(row);
     }
-    for (const child of group.groups) section.append(renderGroup(child));
+    for (const child of group.groups)
+        section.append(renderGroup(child));
     return section;
 }
 function render() {
@@ -122,22 +127,32 @@ function render() {
         search.value = '';
         matches = null;
     }
-    if (pending) tree.textContent = 'Unsaved changes retained. Confirm discard using Lock vault.';
-    if (viewState.root) tree.append(renderGroup(viewState.root));
+    if (pending)
+        tree.textContent = 'Unsaved changes retained. Save or confirm discard using Lock vault.';
+    if (viewState.root)
+        tree.append(renderGroup(viewState.root));
 }
 async function loadStatus() {
     viewState = await invoke('vault_status');
 }
 async function run(job) {
-    if (busy) return;
+    if (busy)
+        return;
     busy = true;
     message.textContent = '';
     try {
         await job();
-    } catch (error) {
+    }
+    catch (error) {
         report(error);
-        try { await loadStatus(); } catch { viewState = { ...viewState, root: null }; }
-    } finally {
+        try {
+            await loadStatus();
+        }
+        catch {
+            viewState = { ...viewState, root: null };
+        }
+    }
+    finally {
         busy = false;
         render();
     }
@@ -146,7 +161,8 @@ async function action(command, args) {
     await run(async () => { viewState = await invoke(command, args); });
 }
 async function openEditor(id, create) {
-    if (busy || !viewState.root || !allowDraftDiscard()) return;
+    if (busy || !viewState.root || !allowDraftDiscard())
+        return;
     await run(async () => {
         clearEditor();
         const detail = create ? null : await invoke('entry_detail', { id });
@@ -159,21 +175,31 @@ async function openEditor(id, create) {
             input.placeholder = data?.protected ? 'Leave unchanged unless editing' : '';
         }
         element('editor-title').textContent = create ? 'New entry' : 'Edit entry';
-        for (const id of ['delete', 'copy-password', 'copy-username', 'totp', 'copy-totp']) element(id).hidden = create;
+        for (const id of ['delete', 'copy-password', 'copy-username', 'totp', 'copy-totp'])
+            element(id).hidden = create;
         editor.hidden = false;
     });
 }
 async function applySearch() {
-    if (!viewState.root) return;
+    if (!viewState.root)
+        return;
     matches = search.value ? new Set((await invoke('search_entries', { query: search.value })).map(id => id.join(','))) : null;
 }
-search.addEventListener('change', () => void run(applySearch));
+element('search-button').addEventListener('click', () => void run(applySearch));
+search.addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+        event.preventDefault();
+        void run(applySearch);
+    }
+});
 editor.addEventListener('submit', event => {
     event.preventDefault();
-    if (!target || busy) return;
+    if (!target || busy)
+        return;
     const selected = target;
     const changes = labels.filter(field => touched.has(field)).map(field => ({ field, value: inputs.get(field).value }));
-    if (!changes.length) return;
+    if (!changes.length)
+        return;
     void run(async () => {
         const request = selected.create ? { op: 'create', group: selected.id, changes } : { op: 'update', id: selected.id, changes };
         viewState = await invoke('edit_entry', { request });
@@ -181,9 +207,11 @@ editor.addEventListener('submit', event => {
         await applySearch();
     });
 });
-element('cancel').addEventListener('click', () => { if (!busy && allowDraftDiscard()) clearEditor(); });
+element('cancel').addEventListener('click', () => { if (!busy && allowDraftDiscard())
+    clearEditor(); });
 element('delete').addEventListener('click', () => {
-    if (!target || target.create || busy || !window.confirm('Delete this entry?') || !allowDraftDiscard()) return;
+    if (!target || target.create || busy || !window.confirm('Delete this entry?') || !allowDraftDiscard())
+        return;
     const id = target.id;
     void run(async () => {
         viewState = await invoke('edit_entry', { request: { op: 'delete', id, confirmed: true } });
@@ -192,7 +220,8 @@ element('delete').addEventListener('click', () => {
     });
 });
 element('generate').addEventListener('click', () => {
-    if (!target || busy) return;
+    if (!target || busy)
+        return;
     void run(async () => {
         inputs.get('Password').value = await invoke('generate_password', { length: element('length').valueAsNumber });
         touched.add('Password');
@@ -200,13 +229,15 @@ element('generate').addEventListener('click', () => {
 });
 for (const [id, field] of [['copy-password', 'Password'], ['copy-username', 'UserName'], ['copy-totp', 'Otp']]) {
     element(id).addEventListener('click', () => {
-        if (!target || target.create || busy) return;
+        if (!target || target.create || busy)
+            return;
         const entryId = target.id;
         void run(async () => { await invoke('copy_entry', { id: entryId, field }); });
     });
 }
 element('totp').addEventListener('click', () => {
-    if (!target || target.create || busy) return;
+    if (!target || target.create || busy)
+        return;
     const id = target.id;
     void run(async () => {
         clearCode();
@@ -216,10 +247,18 @@ element('totp').addEventListener('click', () => {
 });
 clipboardEnabled.addEventListener('change', () => {
     const enabled = clipboardEnabled.checked;
-    if (busy) { clipboardEnabled.checked = !enabled; return; }
+    if (busy) {
+        clipboardEnabled.checked = !enabled;
+        return;
+    }
     void run(async () => {
-        try { await invoke('set_clipboard_enabled', { enabled }); }
-        catch (error) { clipboardEnabled.checked = false; throw error; }
+        try {
+            await invoke('set_clipboard_enabled', { enabled });
+        }
+        catch (error) {
+            clipboardEnabled.checked = false;
+            throw error;
+        }
     });
 });
 save.addEventListener('click', () => void action('save_vault'));
@@ -227,39 +266,53 @@ vault.addEventListener('click', () => void action('select_vault'));
 key.addEventListener('click', () => void action('select_key'));
 clearKey.addEventListener('click', () => void action('clear_key'));
 lock.addEventListener('click', () => {
-    if (busy || !allowDraftDiscard()) return;
-    if (viewState.dirty && !window.confirm('Discard unsaved vault changes?')) return;
+    if (busy || !allowDraftDiscard())
+        return;
+    if (viewState.dirty && !window.confirm('Discard unsaved vault changes?'))
+        return;
     clearEditor();
     void action('lock_vault', { discardConfirmed: viewState.dirty });
 });
 usePassword.addEventListener('change', () => { password.value = ''; render(); });
 form.addEventListener('submit', event => {
     event.preventDefault();
-    if (busy) return;
+    if (busy)
+        return;
     const value = usePassword.checked ? password.value : null;
     password.value = '';
     void action('unlock_vault', { password: value });
 });
+// All copies from an open vault must go through the native TTL policy.
+for (const event of ['copy', 'cut']) {
+    document.addEventListener(event, e => { if (viewState.root)
+        e.preventDefault(); });
+}
 for (const event of ['pointerdown', 'keydown']) {
-    document.addEventListener(event, e => { if (e.isTrusted && viewState.root !== null) activity = true; });
+    document.addEventListener(event, e => { if (e.isTrusted && viewState.root !== null)
+        activity = true; });
 }
 async function refresh() {
-    if (busy || (!viewState.root && !viewState.discard_required)) return;
+    if (busy)
+        return;
     busy = true;
     const active = activity;
     activity = false;
     let changed = false;
     try {
         const next = await invoke('vault_status', { activity: active });
-        changed = (next.root === null) !== (viewState.root === null) || next.discard_required !== viewState.discard_required;
+        changed = (next.root === null) !== (viewState.root === null) || next.discard_required !== viewState.discard_required
+            || next.dirty !== viewState.dirty || next.vault_selected !== viewState.vault_selected || next.key_selected !== viewState.key_selected;
         viewState = next;
-    } catch (error) {
+    }
+    catch (error) {
         viewState = { ...viewState, root: null };
         changed = true;
         report(error);
-    } finally {
+    }
+    finally {
         busy = false;
-        if (changed) render();
+        if (changed)
+            render();
     }
 }
 window.setInterval(() => void refresh(), 1000);

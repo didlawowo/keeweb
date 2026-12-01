@@ -9,7 +9,7 @@ backend is introduced in T5b. Clipboard ownership
 comparison is best effort; other apps and clipboard history can retain copies.
 The inactivity timeout remains 5 minutes. Dirty sessions freeze and hide
 metadata until explicit discard or verified save; a real encrypted writer is
-required for full eviction. Drafts not applied to the vault are cleared on idle.
+required for full eviction. Drafts not applied to the vault are cleared on idle (the editor explicitly warns about this). Window close and application exit reject unsaved model changes. Clipboard setting is session-local; direct WebView copy/cut is blocked while unlocked to route copies through the expiry policy.
 
 **Storage remains intentionally fail-closed.** No direct file open or fake
 production unlock. Save returns storage_unavailable and retains dirty data.

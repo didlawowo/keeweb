@@ -463,4 +463,53 @@ mod tests {
         state.lock(true).unwrap();
         assert!(state.opened.is_none());
     }
+
+    #[test]
+    fn protected_field_access_is_explicit_and_unrelated_fields_survive_edit() {
+        use crate::edit::{Change, FieldName};
+        let mut state = session();
+        state
+            .unlock_with(Some(Zeroizing::new("synthetic".into())), |_, _, _| {
+                let mut vault = synthetic();
+                vault.root.entries[0].fields.push(Field {
+                    name: "Custom".into(),
+                    value: "preserve".into(),
+                    protected: true,
+                });
+                Ok((vault, Box::new(())))
+            })
+            .unwrap();
+        let detail = state.entry_detail([1; 16]).unwrap();
+        assert!(detail
+            .fields
+            .iter()
+            .find(|field| field.field == FieldName::Password)
+            .unwrap()
+            .value
+            .is_none());
+        state
+            .edit(Edit::Update {
+                id: [1; 16],
+                changes: vec![Change {
+                    field: FieldName::Title,
+                    value: Zeroizing::new("Updated".into()),
+                }],
+            })
+            .unwrap();
+        assert_eq!(
+            state
+                .field([1; 16], FieldName::Password)
+                .unwrap()
+                .expose_secret(),
+            "not-a-real-password"
+        );
+        assert!(state
+            .entry([1; 16])
+            .unwrap()
+            .fields
+            .iter()
+            .any(|field| field.name == "Custom" && field.protected && field.value == "preserve"));
+        state.lock(true).unwrap();
+        assert!(state.field([1; 16], FieldName::Password).is_err());
+    }
 }
