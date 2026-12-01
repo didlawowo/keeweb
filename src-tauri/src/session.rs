@@ -1,0 +1,273 @@
+//! State and redacted WebView projection. A storage lease must outlive the
+//! unlocked vault. No path, protected field, key or attachment is serialized.
+
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+use vault_core::{Entry, Group, Vault};
+use zeroize::{Zeroize, Zeroizing};
+
+#[derive(Serialize)]
+pub struct Status {
+    vault_selected: bool,
+    key_selected: bool,
+    root: Option<GroupSummary>,
+}
+
+#[derive(Serialize)]
+struct GroupSummary {
+    name: String,
+    entries: Vec<EntrySummary>,
+    groups: Vec<GroupSummary>,
+}
+
+#[derive(Serialize)]
+struct EntrySummary {
+    title: String,
+}
+
+fn summarize(group: &Group) -> GroupSummary {
+    GroupSummary {
+        name: group.name.clone(),
+        entries: group
+            .entries
+            .iter()
+            .map(|entry| EntrySummary {
+                title: entry
+                    .fields
+                    .iter()
+                    .find(|field| field.name == "Title" && !field.protected)
+                    .map_or_else(|| "(untitled)".to_owned(), |field| field.value.clone()),
+            })
+            .collect(),
+        groups: group.groups.iter().map(summarize).collect(),
+    }
+}
+
+fn scrub_entry(entry: &mut Entry) {
+    for field in &mut entry.fields {
+        field.name.zeroize();
+        field.value.zeroize();
+    }
+    for attachment in &mut entry.attachments {
+        attachment.name.zeroize();
+        attachment.data.zeroize();
+    }
+    for historical in &mut entry.history {
+        scrub_entry(historical);
+    }
+}
+
+fn scrub_group(group: &mut Group) {
+    group.name.zeroize();
+    for entry in &mut group.entries {
+        scrub_entry(entry);
+    }
+    for child in &mut group.groups {
+        scrub_group(child);
+    }
+}
+
+struct Opened {
+    vault: Vault,
+    // The future vault-storage read guard is held here until lock/drop.
+    _lease: Box<dyn Send>,
+}
+
+impl Drop for Opened {
+    fn drop(&mut self) {
+        scrub_group(&mut self.vault.root);
+    }
+}
+
+#[derive(Default)]
+pub struct Session {
+    selected: Option<PathBuf>,
+    key: Option<PathBuf>,
+    opened: Option<Opened>,
+}
+
+impl Session {
+    pub fn status(&self) -> Status {
+        Status {
+            vault_selected: self.selected.is_some(),
+            key_selected: self.key.is_some(),
+            root: self.opened.as_ref().map(|opened| summarize(&opened.vault.root)),
+        }
+    }
+
+    pub fn select_vault(&mut self, path: PathBuf) -> Result<(), &'static str> {
+        if self.opened.is_some()
+            || !path.is_absolute()
+            || !path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("kdbx"))
+        {
+            return Err("invalid_input");
+        }
+        self.selected = Some(path);
+        self.key = None;
+        Ok(())
+    }
+
+    pub fn select_key(&mut self, path: PathBuf) -> Result<(), &'static str> {
+        if self.opened.is_some() || self.selected.is_none() || !path.is_absolute() {
+            return Err("invalid_input");
+        }
+        self.key = Some(path);
+        Ok(())
+    }
+
+    pub fn clear_key(&mut self) -> Result<(), &'static str> {
+        if self.opened.is_some() {
+            return Err("invalid_input");
+        }
+        self.key = None;
+        Ok(())
+    }
+
+    pub fn unlock_with(
+        &mut self,
+        password: Option<Zeroizing<String>>,
+        open: impl FnOnce(
+            &Path,
+            Option<&Path>,
+            Option<&str>,
+        ) -> Result<(Vault, Box<dyn Send>), &'static str>,
+    ) -> Result<(), &'static str> {
+        if self.opened.is_some()
+            || (password.is_none() && self.key.is_none())
+            || password.as_ref().is_some_and(|value| value.len() > 4096)
+        {
+            return Err("invalid_input");
+        }
+        let selected = self.selected.as_deref().ok_or("invalid_input")?;
+        let (vault, lease) = open(
+            selected,
+            self.key.as_deref(),
+            password.as_ref().map(|value| value.as_str()),
+        )?;
+        self.opened = Some(Opened {
+            vault,
+            _lease: lease,
+        });
+        Ok(())
+    }
+
+    pub fn lock(&mut self) {
+        self.opened = None;
+        self.key = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    use vault_core::{DatabaseKey, Field, ReadLimits};
+
+    fn session() -> Session {
+        let mut state = Session::default();
+        state
+            .select_vault(std::env::temp_dir().join("synthetic.kdbx"))
+            .unwrap();
+        state
+    }
+
+    fn synthetic() -> Vault {
+        Vault {
+            root: Group {
+                id: [0; 16],
+                name: "Synthetic group".into(),
+                groups: vec![],
+                entries: vec![Entry {
+                    id: [1; 16],
+                    fields: vec![
+                        Field {
+                            name: "Title".into(),
+                            value: "Synthetic title".into(),
+                            protected: false,
+                        },
+                        Field {
+                            name: "Password".into(),
+                            value: "not-a-real-password".into(),
+                            protected: true,
+                        },
+                    ],
+                    attachments: vec![],
+                    history: vec![],
+                }],
+            },
+        }
+    }
+
+    struct Lease(Arc<AtomicBool>);
+
+    impl Drop for Lease {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn only_success_exposes_titles_and_lock_releases_lease() {
+        let mut state = session();
+        assert!(state.status().root.is_none());
+        let released = Arc::new(AtomicBool::new(false));
+        state
+            .unlock_with(Some(Zeroizing::new("synthetic".into())), |_, _, _| {
+                Ok((synthetic(), Box::new(Lease(Arc::clone(&released)))))
+            })
+            .unwrap();
+        let root = state.status().root.unwrap();
+        assert_eq!(root.entries[0].title, "Synthetic title");
+        assert!(!released.load(Ordering::SeqCst));
+        assert!(state.clear_key().is_err());
+        state.lock();
+        assert!(state.status().root.is_none());
+        assert!(released.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn invalid_credentials_and_corrupt_input_remain_locked() {
+        let mut state = session();
+        assert_eq!(
+            state.unlock_with(None, |_, _, _| unreachable!()),
+            Err("invalid_input")
+        );
+        assert_eq!(
+            state.unlock_with(
+                Some(Zeroizing::new("x".repeat(4097))),
+                |_, _, _| unreachable!()
+            ),
+            Err("invalid_input")
+        );
+        let result = state.unlock_with(
+            Some(Zeroizing::new("synthetic".into())),
+            |_, _, password| {
+                let key = DatabaseKey::new().with_password(password.unwrap());
+                vault_core::open(&b"invalid synthetic KDBX"[..], key, &ReadLimits::default())
+                    .map(|vault| (vault, Box::new(()) as Box<dyn Send>))
+                    .map_err(|_| "invalid_vault")
+            },
+        );
+        assert_eq!(result, Err("invalid_vault"));
+        assert!(state.status().root.is_none());
+    }
+
+    #[test]
+    fn rejects_relative_paths_and_redacts_protected_titles() {
+        let mut state = Session::default();
+        assert_eq!(
+            state.select_vault(PathBuf::from("synthetic.kdbx")),
+            Err("invalid_input")
+        );
+        let mut vault = synthetic();
+        vault.root.entries[0].fields[0].protected = true;
+        assert_eq!(summarize(&vault.root).entries[0].title, "(untitled)");
+    }
+}

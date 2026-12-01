@@ -1,0 +1,20 @@
+[package]
+name = "keeweb-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+tauri = { version = "2.13", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+zeroize = "1"
+vault-core = { path = "../crates/vault-core" }
+vault-storage = { path = "../crates/vault-storage" }
+
+[lints]
+workspace = true

@@ -6,6 +6,7 @@ members = [
     "crates/vault-security",
     "crates/vault-protocol",
     "crates/native-messaging",
+    "src-tauri",
 ]
 resolver = "2"
 

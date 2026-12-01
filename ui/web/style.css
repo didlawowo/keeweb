@@ -1,0 +1,12 @@
+:root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+body { margin: 0; }
+main { max-width: 720px; margin: auto; padding: 2rem; }
+header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid GrayText; }
+form { margin-top: 2rem; }
+label { display: block; margin-bottom: .5rem; }
+button, input { font: inherit; padding: .5rem; }
+button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid Highlight; }
+input[type=password] { box-sizing: border-box; width: min(100%, 28rem); }
+details { margin-left: 1rem; padding: .5rem; border-left: 1px solid GrayText; }
+summary { cursor: pointer; font-weight: 600; }
+footer { margin-top: 2rem; font-size: .85rem; color: GrayText; }
