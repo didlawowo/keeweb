@@ -11,10 +11,10 @@ Ce dossier porte la conception (lot P0). Le code arrive avec P1.
 
 | Branche | Rôle |
 |---|---|
-| `master` | branche par défaut, inchangée : fork JS/Electron, avec ses correctifs Snyk et dependabot de 2023 |
+| `master` | branche historique, conservée mais plus par défaut : fork JS/Electron, avec ses correctifs Snyk et dependabot de 2023 |
 | `reference/keeweb-origine` | le code d'origine du fork, figé à `e6df2162` (voir ci-dessous) |
 | `legacy-electron` | pointeur sur `master` au démarrage du chantier, pour garder l'historique lisible si `master` est un jour remplacé |
-| `rewrite/rust` | branche d'intégration du chantier Rust, créée depuis `reference/keeweb-origine` |
+| `rewrite/rust` | branche par défaut du dépôt depuis le 2026-12-01 : chantier Rust, créée depuis `reference/keeweb-origine` |
 | `docs/…`, `feat/…` | branches de travail, une par lot ou par sujet |
 
 ## Référence de comportement
