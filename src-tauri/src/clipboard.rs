@@ -262,7 +262,11 @@ mod tests {
         let mut clipboard = Fake::default();
         let now = Instant::now();
         policy
-            .copy(&mut clipboard, Zeroizing::new("first synthetic".into()), now)
+            .copy(
+                &mut clipboard,
+                Zeroizing::new("first synthetic".into()),
+                now,
+            )
             .unwrap();
         policy
             .copy(
