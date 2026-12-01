@@ -93,34 +93,77 @@ impl Policy {
 }
 
 #[derive(Default)]
-pub struct Native {
-    clipboard: Option<arboard::Clipboard>,
-}
+pub struct Native;
 
+#[cfg(target_os = "linux")]
 impl Native {
-    fn handle(&mut self) -> Result<&mut arboard::Clipboard, &'static str> {
-        if self.clipboard.is_none() {
-            self.clipboard = Some(arboard::Clipboard::new().map_err(|_| "clipboard_unavailable")?);
+    fn handle() -> Result<gtk::Clipboard, &'static str> {
+        if !gtk::is_initialized_main_thread() || gtk::gdk::Display::default().is_none() {
+            return Err("clipboard_unavailable");
         }
-        self.clipboard.as_mut().ok_or("clipboard_unavailable")
+        Ok(gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD))
     }
 }
 
+#[cfg(target_os = "linux")]
 impl Clipboard for Native {
     fn write(&mut self, value: &str) -> Result<(), &'static str> {
-        self.handle()?.set_text(value).map_err(|_| "clipboard_unavailable")
+        Self::handle()?.set_text(value);
+        Ok(())
     }
 
     fn read(&mut self) -> Result<Zeroizing<String>, &'static str> {
-        match self.handle()?.get_text() {
-            Ok(value) => Ok(Zeroizing::new(value)),
-            Err(arboard::Error::ContentNotAvailable) => Ok(Zeroizing::new(String::new())),
-            Err(_) => Err("clipboard_unavailable"),
-        }
+        let value = Self::handle()?
+            .wait_for_text()
+            .map_or_else(String::new, |text| text.to_string());
+        Ok(Zeroizing::new(value))
     }
 
     fn clear(&mut self) -> Result<(), &'static str> {
-        self.handle()?.clear().map_err(|_| "clipboard_unavailable")
+        Self::handle()?.clear();
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Clipboard for Native {
+    fn write(&mut self, value: &str) -> Result<(), &'static str> {
+        use objc2_app_kit::NSPasteboard;
+        use objc2_foundation::NSString;
+        let board = NSPasteboard::generalPasteboard();
+        let kind = NSString::from_str("public.utf8-plain-text");
+        let _ = board.clearContents();
+        if board.setString_forType(&NSString::from_str(value), &kind) {
+            Ok(())
+        } else {
+            Err("clipboard_unavailable")
+        }
+    }
+
+    fn read(&mut self) -> Result<Zeroizing<String>, &'static str> {
+        use objc2_app_kit::NSPasteboard;
+        use objc2_foundation::NSString;
+        let kind = NSString::from_str("public.utf8-plain-text");
+        let value = NSPasteboard::generalPasteboard()
+            .stringForType(&kind)
+            .map_or_else(String::new, |text| text.to_string());
+        Ok(Zeroizing::new(value))
+    }
+
+    fn clear(&mut self) -> Result<(), &'static str> {
+        let _ = objc2_app_kit::NSPasteboard::generalPasteboard().clearContents();
+        Ok(())
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+impl Clipboard for Native {
+    fn write(&mut self, _value: &str) -> Result<(), &'static str> {
+        Err("clipboard_unavailable")
+    }
+
+    fn read(&mut self) -> Result<Zeroizing<String>, &'static str> {
+        Err("clipboard_unavailable")
     }
 }
 

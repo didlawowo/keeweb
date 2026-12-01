@@ -48,9 +48,18 @@ fn secret_value<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Zeroizing<
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
-    Create { group: GroupId, changes: Vec<Change> },
-    Update { id: EntryId, changes: Vec<Change> },
-    Delete { id: EntryId, confirmed: bool },
+    Create {
+        group: GroupId,
+        changes: Vec<Change>,
+    },
+    Update {
+        id: EntryId,
+        changes: Vec<Change>,
+    },
+    Delete {
+        id: EntryId,
+        confirmed: bool,
+    },
 }
 
 impl Request {
@@ -64,7 +73,10 @@ impl Request {
                 Edit::Create { group, id, changes }
             }
             Self::Update { id, changes } => Edit::Update { id, changes },
-            Self::Delete { id, confirmed: true } => Edit::Delete { id },
+            Self::Delete {
+                id,
+                confirmed: true,
+            } => Edit::Delete { id },
             Self::Delete { .. } => return Err("confirmation_required"),
         })
     }

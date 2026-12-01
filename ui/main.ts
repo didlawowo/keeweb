@@ -131,7 +131,7 @@ function render(): void {
     if (pending) tree.textContent = 'Unsaved changes retained. Confirm discard using Lock vault.';
     if (viewState.root) tree.append(renderGroup(viewState.root));
 }
-async function status(): Promise<void> {
+async function loadStatus(): Promise<void> {
     viewState = await invoke<Status>('vault_status');
 }
 async function run(job: () => Promise<void>): Promise<void> {
@@ -142,7 +142,7 @@ async function run(job: () => Promise<void>): Promise<void> {
         await job();
     } catch (error) {
         report(error);
-        try { await status(); } catch { viewState = { ...viewState, root: null }; }
+        try { await loadStatus(); } catch { viewState = { ...viewState, root: null }; }
     } finally {
         busy = false;
         render();
@@ -225,7 +225,7 @@ clipboardEnabled.addEventListener('change', () => {
     if (busy) { clipboardEnabled.checked = !enabled; return; }
     void run(async () => {
         try { await invoke('set_clipboard_enabled', { enabled }); }
-        catch (error) { clipboardEnabled.checked = !enabled; throw error; }
+        catch (error) { clipboardEnabled.checked = false; throw error; }
     });
 });
 save.addEventListener('click', () => void action('save_vault'));

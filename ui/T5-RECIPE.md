@@ -3,8 +3,9 @@
 The desktop now exposes typed, allow-listed edit, detail, search, generate,
 TOTP, copy, clipboard preference and save commands. Protected existing values
 are not sent in entry details. Copy is native text only with 30-second expiry
-and disable-copy preference; Linux arboard uses X11/XWayland, pure Wayland
-without XWayland is not supported by this configuration. Clipboard ownership
+and disable-copy preference; Native GTK (Linux) and AppKit (macOS) use the GUI thread;
+other platforms fail closed with clipboard_unavailable. No new Windows clipboard
+backend is introduced in T5b. Clipboard ownership
 comparison is best effort; other apps and clipboard history can retain copies.
 The inactivity timeout remains 5 minutes. Dirty sessions freeze and hide
 metadata until explicit discard or verified save; a real encrypted writer is

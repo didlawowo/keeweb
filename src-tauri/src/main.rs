@@ -12,10 +12,10 @@ use std::time::{Duration, Instant};
 use clipboard::NativePolicy;
 use edit::{EntryDetail, FieldName, Request};
 use session::{Session, Status};
-use vault_core::EntryId;
-use zeroize::Zeroizing;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
+use vault_core::EntryId;
+use zeroize::Zeroizing;
 
 type CommandResult = Result<Status, &'static str>;
 
@@ -72,13 +72,37 @@ fn unlock_vault(password: Option<String>, state: State<'_, Mutex<Session>>) -> C
     Ok(session.status())
 }
 
+// All native clipboard operations run on the GUI thread. Never wait for
+// the GUI while holding the session mutex.
+async fn on_main<T: Send + 'static>(
+    app: AppHandle,
+    job: impl FnOnce(AppHandle) -> Result<T, &'static str> + Send + 'static,
+) -> Result<T, &'static str> {
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let _ = sender.send(job(handle));
+    })
+    .map_err(|_| "internal")?;
+    tauri::async_runtime::spawn_blocking(move || receiver.recv().map_err(|_| "internal"))
+        .await
+        .map_err(|_| "internal")??
+}
+
 #[tauri::command]
-fn lock_vault(discard_confirmed: Option<bool>, state: State<'_, Mutex<Session>>, clipboard: State<'_, Mutex<NativePolicy>>) -> CommandResult {
-    let mut session = state.lock().map_err(|_| "internal")?;
-    let result = session.lock(discard_confirmed.unwrap_or(false));
-    clipboard.lock().map_err(|_| "internal")?.tick(false)?;
-    result?;
-    Ok(session.status())
+async fn lock_vault(discard_confirmed: Option<bool>, app: AppHandle) -> CommandResult {
+    on_main(app, move |app| {
+        let result = {
+            let state = app.state::<Mutex<Session>>();
+            let mut session = state.lock().map_err(|_| "internal")?;
+            session.lock(discard_confirmed.unwrap_or(false))?;
+            session.status()
+        };
+        let clipboard = app.state::<Mutex<NativePolicy>>();
+        clipboard.try_lock().map_err(|_| "internal")?.tick(false)?;
+        Ok(result)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -90,12 +114,18 @@ fn edit_entry(request: Request, state: State<'_, Mutex<Session>>) -> CommandResu
 }
 
 #[tauri::command]
-fn search_entries(query: String, state: State<'_, Mutex<Session>>) -> Result<Vec<EntryId>, &'static str> {
+fn search_entries(
+    query: String,
+    state: State<'_, Mutex<Session>>,
+) -> Result<Vec<EntryId>, &'static str> {
     state.lock().map_err(|_| "internal")?.search(&query)
 }
 
 #[tauri::command]
-fn entry_detail(id: EntryId, state: State<'_, Mutex<Session>>) -> Result<EntryDetail, &'static str> {
+fn entry_detail(
+    id: EntryId,
+    state: State<'_, Mutex<Session>>,
+) -> Result<EntryDetail, &'static str> {
     state.lock().map_err(|_| "internal")?.entry_detail(id)
 }
 
@@ -107,7 +137,10 @@ fn save_vault(state: State<'_, Mutex<Session>>) -> CommandResult {
 }
 
 #[tauri::command]
-fn generate_password(length: usize, state: State<'_, Mutex<Session>>) -> Result<String, &'static str> {
+fn generate_password(
+    length: usize,
+    state: State<'_, Mutex<Session>>,
+) -> Result<String, &'static str> {
     state.lock().map_err(|_| "internal")?.require_open()?;
     let mut generated = password_tools::os_password(length)?;
     Ok(std::mem::take(&mut *generated))
@@ -122,26 +155,43 @@ fn now_seconds() -> Result<u64, &'static str> {
 
 #[tauri::command]
 fn entry_totp(id: EntryId, state: State<'_, Mutex<Session>>) -> Result<String, &'static str> {
-    let seed = state.lock().map_err(|_| "internal")?.field(id, FieldName::Otp)?;
+    let seed = state
+        .lock()
+        .map_err(|_| "internal")?
+        .field(id, FieldName::Otp)?;
     let mut code = password_tools::entry_code(seed.expose_secret(), now_seconds()?)?;
     Ok(std::mem::take(&mut *code))
 }
 
 #[tauri::command]
-fn copy_entry(id: EntryId, field: FieldName, state: State<'_, Mutex<Session>>, clipboard: State<'_, Mutex<NativePolicy>>) -> Result<(), &'static str> {
-    let mut session = state.lock().map_err(|_| "internal")?;
-    let secret = session.field(id, field)?;
-    let value = if field == FieldName::Otp {
-        password_tools::entry_code(secret.expose_secret(), now_seconds()?)?
-    } else {
-        Zeroizing::new(secret.expose_secret().clone())
-    };
-    clipboard.lock().map_err(|_| "internal")?.copy(value)
+async fn copy_entry(id: EntryId, field: FieldName, app: AppHandle) -> Result<(), &'static str> {
+    on_main(app, move |app| {
+        let state = app.state::<Mutex<Session>>();
+        let mut session = state.lock().map_err(|_| "internal")?;
+        let secret = session.field(id, field)?;
+        let value = if field == FieldName::Otp {
+            password_tools::entry_code(secret.expose_secret(), now_seconds()?)?
+        } else {
+            Zeroizing::new(secret.expose_secret().clone())
+        };
+        let clipboard = app.state::<Mutex<NativePolicy>>();
+        let result = clipboard.try_lock().map_err(|_| "internal")?.copy(value);
+        result
+    })
+    .await
 }
 
 #[tauri::command]
-fn set_clipboard_enabled(enabled: bool, clipboard: State<'_, Mutex<NativePolicy>>) -> Result<(), &'static str> {
-    clipboard.lock().map_err(|_| "internal")?.set_enabled(enabled)
+async fn set_clipboard_enabled(enabled: bool, app: AppHandle) -> Result<(), &'static str> {
+    on_main(app, move |app| {
+        let clipboard = app.state::<Mutex<NativePolicy>>();
+        let result = clipboard
+            .try_lock()
+            .map_err(|_| "internal")?
+            .set_enabled(enabled);
+        result
+    })
+    .await
 }
 
 fn main() {
@@ -153,14 +203,21 @@ fn main() {
             let handle = app.handle().clone();
             let _ = std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_secs(1));
-                let state = handle.state::<Mutex<Session>>();
-                if let Ok(mut session) = state.lock() {
-                    session.expire(Instant::now());
-                    let clipboard = handle.state::<Mutex<NativePolicy>>();
-                    if let Ok(mut clipboard) = clipboard.lock() {
-                        let _ = clipboard.tick(session.is_active());
+                let app = handle.clone();
+                let _ = handle.run_on_main_thread(move || {
+                    let active = {
+                        let state = app.state::<Mutex<Session>>();
+                        let Ok(mut session) = state.try_lock() else {
+                            return;
+                        };
+                        session.expire(Instant::now());
+                        session.is_active()
                     };
-                };
+                    let clipboard = app.state::<Mutex<NativePolicy>>();
+                    if let Ok(mut clipboard) = clipboard.try_lock() {
+                        let _ = clipboard.tick(active);
+                    };
+                });
             });
             Ok(())
         })
@@ -174,8 +231,10 @@ fn main() {
                     api.prevent_close();
                 } else {
                     let clipboard = window.state::<Mutex<NativePolicy>>();
-                    if let Ok(mut clipboard) = clipboard.lock() {
+                    if let Ok(mut clipboard) = clipboard.try_lock() {
                         let _ = clipboard.tick(false);
+                    } else {
+                        api.prevent_close();
                     };
                 }
             }

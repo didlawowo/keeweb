@@ -76,7 +76,7 @@ function report(error) {
     };
     message.textContent = typeof error === 'string' && Object.hasOwn(messages, error) ? messages[error] : 'Operation failed.';
 }
-function renderGroup(group: GroupSummary) {
+function renderGroup(group) {
     const section = document.createElement('details');
     section.open = true;
     const summary = document.createElement('summary');
@@ -125,7 +125,7 @@ function render() {
     if (pending) tree.textContent = 'Unsaved changes retained. Confirm discard using Lock vault.';
     if (viewState.root) tree.append(renderGroup(viewState.root));
 }
-async function status() {
+async function loadStatus() {
     viewState = await invoke('vault_status');
 }
 async function run(job) {
@@ -136,7 +136,7 @@ async function run(job) {
         await job();
     } catch (error) {
         report(error);
-        try { await status(); } catch { viewState = { ...viewState, root: null }; }
+        try { await loadStatus(); } catch { viewState = { ...viewState, root: null }; }
     } finally {
         busy = false;
         render();
@@ -219,7 +219,7 @@ clipboardEnabled.addEventListener('change', () => {
     if (busy) { clipboardEnabled.checked = !enabled; return; }
     void run(async () => {
         try { await invoke('set_clipboard_enabled', { enabled }); }
-        catch (error) { clipboardEnabled.checked = !enabled; throw error; }
+        catch (error) { clipboardEnabled.checked = false; throw error; }
     });
 });
 save.addEventListener('click', () => void action('save_vault'));

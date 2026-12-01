@@ -229,7 +229,11 @@ impl Session {
 
     pub fn field(&mut self, id: EntryId, name: FieldName) -> Result<SecretString, &'static str> {
         let entry = self.entry(id)?;
-        let value = entry.fields.iter().find(|field| field.name == name.name()).ok_or("not_found")?;
+        let value = entry
+            .fields
+            .iter()
+            .find(|field| field.name == name.name())
+            .ok_or("not_found")?;
         if value.value.len() > 65536 {
             return Err("invalid_input");
         }

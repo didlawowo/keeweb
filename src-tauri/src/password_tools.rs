@@ -69,7 +69,11 @@ pub fn code(secret: &[u8], seconds: u64, digits: u32) -> Result<Zeroizing<String
     totp(secret, seconds, digits, |key, counter| {
         let mut mac = SimpleHmac::<Sha1>::new_from_slice(key).map_err(|_| "invalid_input")?;
         mac.update(&counter);
-        Ok(mac.finalize().into_bytes().into())
+        mac.finalize()
+            .into_bytes()
+            .as_slice()
+            .try_into()
+            .map_err(|_| "internal")
     })
 }
 
@@ -179,9 +183,12 @@ mod tests {
             "287082"
         );
         assert_eq!(
-            entry_code("otpauth://totp/Test?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8", 59)
-                .unwrap()
-                .as_str(),
+            entry_code(
+                "otpauth://totp/Test?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8",
+                59
+            )
+            .unwrap()
+            .as_str(),
             "94287082"
         );
         assert!(decode_seed("MZ======").is_err());
