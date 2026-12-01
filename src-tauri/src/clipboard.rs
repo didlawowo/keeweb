@@ -1,5 +1,4 @@
-//! Clipboard expiry policy. The platform adapter must be supplied by the
-//! desktop integration; no generic clipboard capability is exposed to JS.
+//! Native text clipboard and expiry policy; no generic WebView capability.
 
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
@@ -9,6 +8,9 @@ pub const DEFAULT_TTL: Duration = Duration::from_secs(30);
 pub trait Clipboard {
     fn write(&mut self, value: &str) -> Result<(), &'static str>;
     fn read(&mut self) -> Result<Zeroizing<String>, &'static str>;
+    fn clear(&mut self) -> Result<(), &'static str> {
+        self.write("")
+    }
 }
 
 struct Lease {
@@ -55,7 +57,7 @@ impl Policy {
         if let Some(lease) = &self.lease {
             // Do not erase a subsequently copied, unrelated value.
             if clipboard.read()?.as_str() == lease.value.as_str() {
-                clipboard.write("")?;
+                clipboard.clear()?;
             }
             self.lease = None;
         }
@@ -87,6 +89,62 @@ impl Policy {
             self.clear(clipboard)?;
         }
         Ok(())
+    }
+}
+
+#[derive(Default)]
+pub struct Native {
+    clipboard: Option<arboard::Clipboard>,
+}
+
+impl Native {
+    fn handle(&mut self) -> Result<&mut arboard::Clipboard, &'static str> {
+        if self.clipboard.is_none() {
+            self.clipboard = Some(arboard::Clipboard::new().map_err(|_| "clipboard_unavailable")?);
+        }
+        self.clipboard.as_mut().ok_or("clipboard_unavailable")
+    }
+}
+
+impl Clipboard for Native {
+    fn write(&mut self, value: &str) -> Result<(), &'static str> {
+        self.handle()?.set_text(value).map_err(|_| "clipboard_unavailable")
+    }
+
+    fn read(&mut self) -> Result<Zeroizing<String>, &'static str> {
+        match self.handle()?.get_text() {
+            Ok(value) => Ok(Zeroizing::new(value)),
+            Err(arboard::Error::ContentNotAvailable) => Ok(Zeroizing::new(String::new())),
+            Err(_) => Err("clipboard_unavailable"),
+        }
+    }
+
+    fn clear(&mut self) -> Result<(), &'static str> {
+        self.handle()?.clear().map_err(|_| "clipboard_unavailable")
+    }
+}
+
+#[derive(Default)]
+pub struct NativePolicy {
+    policy: Policy,
+    native: Native,
+}
+
+impl NativePolicy {
+    pub fn copy(&mut self, value: Zeroizing<String>) -> Result<(), &'static str> {
+        self.policy.copy(&mut self.native, value, Instant::now())
+    }
+
+    pub fn set_enabled(&mut self, enabled: bool) -> Result<(), &'static str> {
+        self.policy.set_enabled(&mut self.native, enabled)
+    }
+
+    pub fn tick(&mut self, active: bool) -> Result<(), &'static str> {
+        if active {
+            self.policy.expire(&mut self.native, Instant::now())
+        } else {
+            self.policy.clear(&mut self.native)
+        }
     }
 }
 

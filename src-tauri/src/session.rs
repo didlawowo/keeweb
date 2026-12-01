@@ -8,7 +8,8 @@ use serde::Serialize;
 use vault_core::{Entry, EntryId, Group, Vault};
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::edit::{self, Edit};
+use crate::edit::{self, Edit, EntryDetail, FieldName};
+use vault_security::secrets::SecretString;
 
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 
@@ -211,6 +212,41 @@ impl Session {
             self.lock(false)?;
         }
         Ok(())
+    }
+
+    pub fn entry_detail(&mut self, id: EntryId) -> Result<EntryDetail, &'static str> {
+        Ok(edit::detail(self.entry(id)?))
+    }
+
+    fn entry(&mut self, id: EntryId) -> Result<&Entry, &'static str> {
+        self.expire(Instant::now());
+        if self.discard_required {
+            return Err("confirmation_required");
+        }
+        let opened = self.opened.as_ref().ok_or("locked")?;
+        edit::entry(&opened.vault.root, id).ok_or("not_found")
+    }
+
+    pub fn field(&mut self, id: EntryId, name: FieldName) -> Result<SecretString, &'static str> {
+        let entry = self.entry(id)?;
+        let value = entry.fields.iter().find(|field| field.name == name.name()).ok_or("not_found")?;
+        if value.value.len() > 65536 {
+            return Err("invalid_input");
+        }
+        Ok(SecretString::new(value.value.clone()))
+    }
+
+    pub fn require_open(&mut self) -> Result<(), &'static str> {
+        self.expire(Instant::now());
+        if self.discard_required {
+            return Err("confirmation_required");
+        }
+        self.opened.as_ref().ok_or("locked")?;
+        Ok(())
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.opened.is_some() && !self.discard_required
     }
 
     pub fn has_unsaved_changes(&self) -> bool {

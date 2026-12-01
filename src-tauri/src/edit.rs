@@ -1,11 +1,12 @@
 //! In-memory edits against vault-core. Persistence is deliberately external.
 
+use serde::{Deserialize, Deserializer, Serialize};
 use vault_core::{Entry, EntryId, Field, Group, GroupId};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::session::scrub_entry;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 pub enum FieldName {
     Title,
     UserName,
@@ -16,7 +17,7 @@ pub enum FieldName {
 }
 
 impl FieldName {
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Title => "Title",
             Self::UserName => "UserName",
@@ -32,9 +33,41 @@ impl FieldName {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Change {
     pub field: FieldName,
+    #[serde(deserialize_with = "secret_value")]
     pub value: Zeroizing<String>,
+}
+
+fn secret_value<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Zeroizing<String>, D::Error> {
+    String::deserialize(deserializer).map(Zeroizing::new)
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Request {
+    Create { group: GroupId, changes: Vec<Change> },
+    Update { id: EntryId, changes: Vec<Change> },
+    Delete { id: EntryId, confirmed: bool },
+}
+
+impl Request {
+    pub fn into_edit(self) -> Result<Edit, &'static str> {
+        Ok(match self {
+            Self::Create { group, changes } => {
+                let mut id = [0; 16];
+                getrandom::fill(&mut id).map_err(|_| "entropy_unavailable")?;
+                id[6] = (id[6] & 15) | 64;
+                id[8] = (id[8] & 63) | 128;
+                Edit::Create { group, id, changes }
+            }
+            Self::Update { id, changes } => Edit::Update { id, changes },
+            Self::Delete { id, confirmed: true } => Edit::Delete { id },
+            Self::Delete { .. } => return Err("confirmation_required"),
+        })
+    }
 }
 
 pub enum Edit {
@@ -175,4 +208,50 @@ pub fn search(root: &Group, query: &str) -> Result<Vec<EntryId>, &'static str> {
     let mut result = Vec::new();
     visit(root, &query.to_lowercase(), &mut result);
     Ok(result)
+}
+
+pub fn entry(root: &Group, id: EntryId) -> Option<&Entry> {
+    root.entries
+        .iter()
+        .find(|entry| entry.id == id)
+        .or_else(|| root.groups.iter().find_map(|group| entry(group, id)))
+}
+
+#[derive(Serialize)]
+pub struct EntryDetail {
+    pub fields: Vec<FieldDetail>,
+}
+
+#[derive(Serialize)]
+pub struct FieldDetail {
+    pub field: FieldName,
+    pub value: Option<String>,
+    pub protected: bool,
+}
+
+pub fn detail(entry: &Entry) -> EntryDetail {
+    let fields = [
+        FieldName::Title,
+        FieldName::UserName,
+        FieldName::Password,
+        FieldName::Url,
+        FieldName::Notes,
+        FieldName::Otp,
+    ]
+    .into_iter()
+    .map(|name| {
+        let field = entry.fields.iter().find(|field| field.name == name.name());
+        let protected = name.protected() || field.is_some_and(|field| field.protected);
+        FieldDetail {
+            field: name,
+            value: if protected {
+                None
+            } else {
+                field.map(|field| field.value.clone())
+            },
+            protected,
+        }
+    })
+    .collect();
+    EntryDetail { fields }
 }

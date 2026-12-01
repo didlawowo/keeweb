@@ -1,6 +1,7 @@
-//! Password sampling and RFC 6238 truncation. Random bytes and HMAC must come
-//! from an audited provider; this module does not implement crypto primitives.
+//! OS CSPRNG and RFC 6238 SHA-1 profile, using RustCrypto HMAC/SHA-1.
 
+use hmac::{KeyInit, Mac, SimpleHmac};
+use sha1::Sha1;
 use zeroize::Zeroizing;
 
 const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*";
@@ -56,6 +57,93 @@ pub fn totp(
     )))
 }
 
+pub fn os_password(length: usize) -> Result<Zeroizing<String>, &'static str> {
+    generate(length, || {
+        let mut byte = [0];
+        getrandom::fill(&mut byte).map_err(|_| "entropy_unavailable")?;
+        Ok(byte[0])
+    })
+}
+
+pub fn code(secret: &[u8], seconds: u64, digits: u32) -> Result<Zeroizing<String>, &'static str> {
+    totp(secret, seconds, digits, |key, counter| {
+        let mut mac = SimpleHmac::<Sha1>::new_from_slice(key).map_err(|_| "invalid_input")?;
+        mac.update(&counter);
+        Ok(mac.finalize().into_bytes().into())
+    })
+}
+
+/// RFC 4648 unpadded or correctly padded Base32 (ASCII case insensitive).
+/// Accept only canonical trailing bits; no silent truncation.
+pub fn decode_seed(input: &str) -> Result<Zeroizing<Vec<u8>>, &'static str> {
+    if input.is_empty() || input.len() > 2048 {
+        return Err("invalid_input");
+    }
+    let raw = input.trim_end_matches('=');
+    let padding = input.len() - raw.len();
+    let expected = match raw.len() % 8 {
+        0 => 0,
+        2 => 6,
+        4 => 4,
+        5 => 3,
+        7 => 1,
+        _ => return Err("invalid_input"),
+    };
+    if padding != 0 && padding != expected {
+        return Err("invalid_input");
+    }
+    let mut result = Zeroizing::new(Vec::new());
+    let mut buffer = 0_u16;
+    let mut bits = 0;
+    for byte in raw.bytes() {
+        let digit = match byte.to_ascii_uppercase() {
+            b'A'..=b'Z' => byte.to_ascii_uppercase() - b'A',
+            b'2'..=b'7' => byte - b'2' + 26,
+            _ => return Err("invalid_input"),
+        };
+        buffer = (buffer << 5) | u16::from(digit);
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            result.push((buffer >> bits) as u8);
+            buffer &= (1 << bits) - 1;
+        }
+    }
+    if buffer != 0 || result.is_empty() || result.len() > 1024 {
+        return Err("invalid_input");
+    }
+    Ok(result)
+}
+
+pub fn entry_code(seed: &str, seconds: u64) -> Result<Zeroizing<String>, &'static str> {
+    let (seed, digits) = if let Some(uri) = seed.strip_prefix("otpauth://totp/") {
+        let (_, query) = uri.split_once('?').ok_or("invalid_input")?;
+        let mut secret = None;
+        let mut digits = 6;
+        let mut seen = std::collections::HashSet::new();
+        for pair in query.split('&') {
+            let (key, value) = pair.split_once('=').ok_or("invalid_input")?;
+            if !seen.insert(key) {
+                return Err("invalid_input");
+            }
+            match key {
+                "secret" => secret = Some(value),
+                "algorithm" if value.eq_ignore_ascii_case("SHA1") => {}
+                "period" if value == "30" => {}
+                "digits" if matches!(value, "6" | "8") => {
+                    digits = value.parse().map_err(|_| "invalid_input")?;
+                }
+                "issuer" => {}
+                _ => return Err("invalid_input"),
+            }
+        }
+        (secret.ok_or("invalid_input")?, digits)
+    } else {
+        (seed, 6)
+    };
+    code(&decode_seed(seed)?, seconds, digits)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -72,28 +160,40 @@ mod tests {
     }
 
     #[test]
-    fn rfc6238_sha1_counter_and_truncation() {
-        // Published RFC test key and independently computed HMAC, not a vault.
+    fn rfc6238_sha1_vectors_with_real_hmac() {
         let key = b"12345678901234567890";
-        let result = totp(key, 59, 8, |secret, counter| {
-            assert_eq!(secret, key);
-            assert_eq!(counter, 1_u64.to_be_bytes());
-            Ok([
-                0x75, 0xa4, 0x8a, 0x19, 0xd4, 0xcb, 0xe1, 0x00, 0x64, 0x4e, 0x8a, 0xc1, 0x39, 0x7e,
-                0xea, 0x74, 0x7a, 0x2d, 0x33, 0xab,
-            ])
-        })
-        .unwrap();
-        assert_eq!(result.as_str(), "94287082");
-        let result = totp(key, 1111111109, 8, |_, counter| {
-            assert_eq!(counter, (1111111109_u64 / 30).to_be_bytes());
-            Ok([
-                0x27, 0x8c, 0x02, 0xe5, 0x36, 0x10, 0xf8, 0x4c, 0x40, 0xbd, 0x91, 0x35, 0xac, 0xd4,
-                0x10, 0x10, 0x12, 0x41, 0x0a, 0x14,
-            ])
-        })
-        .unwrap();
-        assert_eq!(result.as_str(), "07081804");
-        assert!(totp(key, 59, 7, |_, _| unreachable!()).is_err());
+        for (seconds, expected) in [
+            (59, "94287082"),
+            (1111111109, "07081804"),
+            (1111111111, "14050471"),
+            (1234567890, "89005924"),
+            (2000000000, "69279037"),
+            (20000000000, "65353130"),
+        ] {
+            assert_eq!(code(key, seconds, 8).unwrap().as_str(), expected);
+        }
+        assert_eq!(
+            entry_code("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 59)
+                .unwrap()
+                .as_str(),
+            "287082"
+        );
+        assert_eq!(
+            entry_code("otpauth://totp/Test?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8", 59)
+                .unwrap()
+                .as_str(),
+            "94287082"
+        );
+        assert!(decode_seed("MZ======").is_err());
+        assert_eq!(decode_seed("my======").unwrap().as_slice(), b"f");
+        assert!(entry_code("otpauth://totp/Test?secret=MY&algorithm=SHA256", 59).is_err());
+        assert!(code(key, 59, 7).is_err());
+    }
+
+    #[test]
+    fn os_provider_generates_valid_password() {
+        let password = os_password(24).unwrap();
+        assert_eq!(password.len(), 24);
+        assert!(password.bytes().all(|byte| ALPHABET.contains(&byte)));
     }
 }
