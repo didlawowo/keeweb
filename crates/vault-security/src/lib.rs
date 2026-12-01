@@ -2,4 +2,5 @@
 
 #![forbid(unsafe_code)]
 
+pub mod pairing;
 pub mod secrets;
