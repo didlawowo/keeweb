@@ -25,7 +25,7 @@ mod unix {
         Response, ResponsePayload, VaultState, RESPONSE_TIMEOUT, VERSION,
     };
     use vault_security::pairing::{Pairing, PairingToken, TOKEN_BYTES};
-    use zeroize::Zeroizing;
+    use zeroize::{Zeroize, Zeroizing};
 
     pub struct Server {
         stop: Arc<AtomicBool>,
@@ -173,16 +173,19 @@ mod unix {
             id: request.id.clone(),
             outcome,
         };
-        let mut encoded = Zeroizing::new(match encode_response(FrameKind::Ipc, &request, &response) {
+        let encoded = encode_response(FrameKind::Ipc, &request, &response);
+        if let Ok(ResponsePayload::Reveal { username, password }) = &mut response.outcome {
+            username.zeroize();
+            password.zeroize();
+        }
+        let encoded = Zeroizing::new(match encoded {
             Ok(bytes) => bytes,
             Err(code) => {
                 response.outcome = Err(code);
                 encode_response(FrameKind::Ipc, &request, &response)?
             }
         });
-        let result = transport::write_frame(&mut stream, FrameKind::Ipc, &encoded);
-        encoded.fill(0);
-        result
+        transport::write_frame(&mut stream, FrameKind::Ipc, &encoded)
     }
 
     fn origin(value: &str, exact: bool) -> Option<String> {
@@ -227,6 +230,17 @@ mod unix {
             }
         }
         Ok(result)
+    }
+
+    fn parse_entry_id(value: &str) -> Option<EntryId> {
+        if value.len() != 32 || !value.is_ascii() {
+            return None;
+        }
+        let mut id = [0; 16];
+        for (index, byte) in id.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&value[index * 2..index * 2 + 2], 16).ok()?;
+        }
+        Some(id)
     }
 
     fn state(session: &mut Session) -> VaultState {
@@ -274,13 +288,22 @@ mod unix {
     ) -> Result<ResponsePayload, ErrorCode> {
         let session = app.state::<Mutex<Session>>();
         if let Operation::Reveal { origin, entry_id } = op {
-            {
+            // The snapshot is desktop-only and zeroizing. Compare it again
+            // after consent so a changed vault/entry cannot substitute a secret.
+            let (id, username, password) = {
                 let mut session = session.try_lock().map_err(|_| ErrorCode::Timeout)?;
-                if !matches(&mut session, origin)?.iter().any(|entry| &entry.id == entry_id) {
-                    return Err(ErrorCode::NotFound);
-                }
-            }
-            // No secret is read while waiting for the native consent dialog.
+                let entries = matches(&mut session, origin)?;
+                let entry = entries
+                    .into_iter()
+                    .find(|entry| &entry.id == entry_id)
+                    .ok_or(ErrorCode::NotFound)?;
+                let id = parse_entry_id(entry_id).ok_or(ErrorCode::Invalid)?;
+                let password = session
+                    .field(id, FieldName::Password)
+                    .map_err(|_| ErrorCode::NotFound)?;
+                (id, Zeroizing::new(entry.username), password)
+            };
+            // Never hold the session mutex while waiting for the GUI.
             let (sender, receiver) = std::sync::mpsc::sync_channel(1);
             let origin_label = self::origin(origin, true).ok_or(ErrorCode::Invalid)?;
             app.dialog()
@@ -296,9 +319,25 @@ mod unix {
             if !allowed {
                 return Err(ErrorCode::Denied);
             }
-            // Keep the consent boundary closed until Session can expose a
-            // generation-bound identity (vault may change while dialog is open).
-            return Err(ErrorCode::ConsentRequired);
+            if Instant::now() >= until {
+                return Err(ErrorCode::Timeout);
+            }
+            let mut session = session.try_lock().map_err(|_| ErrorCode::Timeout)?;
+            let entries = matches(&mut session, origin)?;
+            let entry = entries
+                .iter()
+                .find(|entry| &entry.id == entry_id)
+                .ok_or(ErrorCode::Denied)?;
+            let current = session
+                .field(id, FieldName::Password)
+                .map_err(|_| ErrorCode::Denied)?;
+            if entry.username != *username || current.expose_secret() != password.expose_secret() {
+                return Err(ErrorCode::Denied);
+            }
+            return Ok(ResponsePayload::Reveal {
+                username: username.to_string(),
+                password: password.expose_secret().clone(),
+            });
         }
         let outcome = {
             let mut session = session.try_lock().map_err(|_| ErrorCode::Timeout)?;

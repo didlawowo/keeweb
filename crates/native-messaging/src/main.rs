@@ -56,8 +56,37 @@ fn relay(origin: &str, request: &Request) -> Result<ResponsePayload, ErrorCode> 
     use vault_protocol::{decode_response, encode_request, RESPONSE_TIMEOUT};
 
     let until = Instant::now() + RESPONSE_TIMEOUT;
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+
     let path = socket_path().ok_or(ErrorCode::AppDown)?;
-    let stream = UnixStream::connect(path).map_err(|_| ErrorCode::AppDown)?;
+    let parent = path.parent().ok_or(ErrorCode::AppDown)?;
+    let base = parent.parent().ok_or(ErrorCode::AppDown)?;
+    let base = std::fs::symlink_metadata(base).map_err(|_| ErrorCode::AppDown)?;
+    let directory = std::fs::symlink_metadata(parent).map_err(|_| ErrorCode::AppDown)?;
+    let socket = std::fs::symlink_metadata(&path).map_err(|_| ErrorCode::AppDown)?;
+    if !base.is_dir()
+        || base.mode() & 0o022 != 0
+        || !directory.is_dir()
+        || directory.mode() & 0o777 != 0o700
+        || !socket.file_type().is_socket()
+        || socket.mode() & 0o777 != 0o600
+        || directory.uid() != base.uid()
+        || socket.uid() != directory.uid()
+    {
+        return Err(ErrorCode::Unauthenticated);
+    }
+    // Unix connect can block when the accept backlog fills. Bound the wait
+    // and close a late stream when the receiver has gone away.
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .spawn(move || {
+            let _ = sender.send(UnixStream::connect(path));
+        })
+        .map_err(|_| ErrorCode::Internal)?;
+    let stream = receiver
+        .recv_timeout(until.saturating_duration_since(Instant::now()))
+        .map_err(|_| ErrorCode::Timeout)?
+        .map_err(|_| ErrorCode::AppDown)?;
     let mut stream = Deadline { stream, until };
     let token = token(until)?;
     stream
@@ -71,8 +100,7 @@ fn relay(origin: &str, request: &Request) -> Result<ResponsePayload, ErrorCode> 
     }
     let bytes = encode_request(FrameKind::Ipc, request)?;
     transport::write_frame(&mut stream, FrameKind::Ipc, &bytes)?;
-    let bytes =
-        transport::read_frame(&mut stream, FrameKind::Ipc)?.ok_or(ErrorCode::AppDown)?;
+    let bytes = transport::read_frame(&mut stream, FrameKind::Ipc)?.ok_or(ErrorCode::AppDown)?;
     decode_response(FrameKind::Ipc, request, &bytes)?.outcome
 }
 
