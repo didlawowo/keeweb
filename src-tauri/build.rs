@@ -7,6 +7,14 @@ fn main() {
             "clear_key",
             "unlock_vault",
             "lock_vault",
+            "edit_entry",
+            "search_entries",
+            "entry_detail",
+            "save_vault",
+            "generate_password",
+            "entry_totp",
+            "copy_entry",
+            "set_clipboard_enabled",
         ]),
     ))
     .expect("desktop build configuration");

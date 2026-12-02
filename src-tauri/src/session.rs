@@ -1,21 +1,33 @@
 //! State and redacted WebView projection. A storage lease must outlive the
 //! unlocked vault. No path, protected field, key or attachment is serialized.
 
-use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::path::Path;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use vault_core::{Entry, Group, Vault};
+use vault_core::{Entry, EntryId, Group, Vault};
 use zeroize::{Zeroize, Zeroizing};
+
+use crate::edit::{self, Edit, EntryDetail, FieldName, PreparedPatch};
+use crate::storage_open::Storage;
+use vault_security::secrets::SecretString;
+
+pub const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[derive(Serialize)]
 pub struct Status {
     vault_selected: bool,
     key_selected: bool,
     root: Option<GroupSummary>,
+    dirty: bool,
+    discard_required: bool,
 }
 
 #[derive(Serialize)]
 struct GroupSummary {
+    id: [u8; 16],
     name: String,
     entries: Vec<EntrySummary>,
     groups: Vec<GroupSummary>,
@@ -23,16 +35,19 @@ struct GroupSummary {
 
 #[derive(Serialize)]
 struct EntrySummary {
+    id: EntryId,
     title: String,
 }
 
 fn summarize(group: &Group) -> GroupSummary {
     GroupSummary {
+        id: group.id,
         name: group.name.clone(),
         entries: group
             .entries
             .iter()
             .map(|entry| EntrySummary {
+                id: entry.id,
                 title: entry
                     .fields
                     .iter()
@@ -44,7 +59,7 @@ fn summarize(group: &Group) -> GroupSummary {
     }
 }
 
-fn scrub_entry(entry: &mut Entry) {
+pub(crate) fn scrub_entry(entry: &mut Entry) {
     for field in &mut entry.fields {
         field.name.zeroize();
         field.value.zeroize();
@@ -58,7 +73,7 @@ fn scrub_entry(entry: &mut Entry) {
     }
 }
 
-fn scrub_group(group: &mut Group) {
+pub(crate) fn scrub_group(group: &mut Group) {
     group.name.zeroize();
     for entry in &mut group.entries {
         scrub_entry(entry);
@@ -70,8 +85,11 @@ fn scrub_group(group: &mut Group) {
 
 struct Opened {
     vault: Vault,
-    // The future vault-storage read guard is held here until lock/drop.
-    _lease: Box<dyn Send>,
+    // Production storage owns the encrypted snapshot, credentials and lease.
+    storage: Option<Storage>,
+    journal: Vec<Edit>,
+    #[cfg(test)]
+    _test_lease: Option<Box<dyn Send>>,
 }
 
 impl Drop for Opened {
@@ -85,6 +103,9 @@ pub struct Session {
     selected: Option<PathBuf>,
     key: Option<PathBuf>,
     opened: Option<Opened>,
+    last_activity: Option<Instant>,
+    dirty: bool,
+    discard_required: bool,
 }
 
 impl Session {
@@ -95,7 +116,10 @@ impl Session {
             root: self
                 .opened
                 .as_ref()
+                .filter(|_| !self.discard_required)
                 .map(|opened| summarize(&opened.vault.root)),
+            dirty: self.dirty,
+            discard_required: self.discard_required,
         }
     }
 
@@ -130,7 +154,44 @@ impl Session {
         Ok(())
     }
 
-    pub fn unlock_with(
+    /// Production unlock through the storage lease and bounded KDBX reader.
+    pub fn unlock(&mut self, password: Option<Zeroizing<String>>) -> Result<(), &'static str> {
+        self.validate_unlock(&password)?;
+        let selected = self.selected.as_deref().ok_or("invalid_input")?;
+        let (vault, storage) = crate::storage_open::open(
+            selected,
+            self.key.as_deref(),
+            password.as_ref().map(|value| value.as_str()),
+        )?;
+        self.start(Opened {
+            vault,
+            storage: Some(storage),
+            journal: Vec::new(),
+            #[cfg(test)]
+            _test_lease: None,
+        });
+        Ok(())
+    }
+
+    fn validate_unlock(&self, password: &Option<Zeroizing<String>>) -> Result<(), &'static str> {
+        if self.opened.is_some()
+            || (password.is_none() && self.key.is_none())
+            || password.as_ref().is_some_and(|value| value.len() > 4096)
+        {
+            return Err("invalid_input");
+        }
+        Ok(())
+    }
+
+    fn start(&mut self, opened: Opened) {
+        self.opened = Some(opened);
+        self.last_activity = Some(Instant::now());
+        self.dirty = false;
+        self.discard_required = false;
+    }
+
+    #[cfg(test)]
+    fn unlock_with(
         &mut self,
         password: Option<Zeroizing<String>>,
         open: impl FnOnce(
@@ -139,28 +200,143 @@ impl Session {
             Option<&str>,
         ) -> Result<(Vault, Box<dyn Send>), &'static str>,
     ) -> Result<(), &'static str> {
-        if self.opened.is_some()
-            || (password.is_none() && self.key.is_none())
-            || password.as_ref().is_some_and(|value| value.len() > 4096)
-        {
-            return Err("invalid_input");
-        }
+        self.validate_unlock(&password)?;
         let selected = self.selected.as_deref().ok_or("invalid_input")?;
         let (vault, lease) = open(
             selected,
             self.key.as_deref(),
             password.as_ref().map(|value| value.as_str()),
         )?;
-        self.opened = Some(Opened {
+        self.start(Opened {
             vault,
-            _lease: lease,
+            storage: None,
+            journal: Vec::new(),
+            _test_lease: Some(lease),
         });
         Ok(())
     }
 
-    pub fn lock(&mut self) {
+    pub fn edit(&mut self, change: Edit) -> Result<(), &'static str> {
+        self.expire(Instant::now());
+        if self.discard_required {
+            return Err("confirmation_required");
+        }
+        let opened = self.opened.as_mut().ok_or("locked")?;
+        edit::apply(&mut opened.vault.root, change.clone())?;
+        opened.journal.push(change);
+        self.dirty = true;
+        Ok(())
+    }
+
+    pub fn search(&mut self, query: &str) -> Result<Vec<EntryId>, &'static str> {
+        self.expire(Instant::now());
+        if self.discard_required {
+            return Err("confirmation_required");
+        }
+        let opened = self.opened.as_ref().ok_or("locked")?;
+        edit::search(&opened.vault.root, query)
+    }
+
+    /// Prepare a verified ordered patch, atomically publish, then renew the
+    /// lease. Never clear the journal on an error.
+    pub fn save(&mut self) -> Result<(), &'static str> {
+        let opened = self.opened.as_mut().ok_or("locked")?;
+        if !self.dirty {
+            return Ok(());
+        }
+        let selected = self.selected.as_deref().ok_or("invalid_input")?;
+        let storage = opened.storage.as_mut().ok_or("storage_unavailable")?;
+        let patch = PreparedPatch::from_edits(&opened.journal);
+        if let Err(error) = storage.save(selected, &patch.0) {
+            if storage.uncertain() {
+                // Publication may have happened, but ownership/durability
+                // could not be proved. Freeze; don't replay the old journal.
+                self.discard_required = true;
+            }
+            return Err(error);
+        }
+        opened.journal.clear();
+        self.dirty = false;
+        if self.discard_required {
+            self.lock(false)?;
+        } else {
+            self.last_activity = Some(Instant::now());
+        }
+        Ok(())
+    }
+
+    pub fn entry_detail(&mut self, id: EntryId) -> Result<EntryDetail, &'static str> {
+        Ok(edit::detail(self.entry(id)?))
+    }
+
+    fn entry(&mut self, id: EntryId) -> Result<&Entry, &'static str> {
+        self.expire(Instant::now());
+        if self.discard_required {
+            return Err("confirmation_required");
+        }
+        let opened = self.opened.as_ref().ok_or("locked")?;
+        edit::entry(&opened.vault.root, id).ok_or("not_found")
+    }
+
+    pub fn field(&mut self, id: EntryId, name: FieldName) -> Result<SecretString, &'static str> {
+        let entry = self.entry(id)?;
+        let value = entry
+            .fields
+            .iter()
+            .find(|field| field.name == name.name())
+            .ok_or("not_found")?;
+        if value.value.len() > 65536 {
+            return Err("invalid_input");
+        }
+        Ok(SecretString::new(value.value.clone()))
+    }
+
+    pub fn require_open(&mut self) -> Result<(), &'static str> {
+        self.expire(Instant::now());
+        if self.discard_required {
+            return Err("confirmation_required");
+        }
+        self.opened.as_ref().ok_or("locked")?;
+        Ok(())
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.opened.is_some() && !self.discard_required
+    }
+
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.dirty
+    }
+
+    pub fn activity(&mut self, now: Instant) {
+        self.expire(now);
+        if self.opened.is_some() && !self.discard_required {
+            self.last_activity = Some(now);
+        }
+    }
+
+    pub fn expire(&mut self, now: Instant) {
+        if self
+            .last_activity
+            .is_some_and(|last| now.saturating_duration_since(last) >= IDLE_TIMEOUT)
+        {
+            // Dirty state is hidden and frozen, not silently discarded.
+            // Full secret eviction requires a real encrypted save or consent.
+            let _ = self.lock(false);
+        }
+    }
+
+    pub fn lock(&mut self, discard_confirmed: bool) -> Result<(), &'static str> {
+        if self.dirty && !discard_confirmed {
+            self.discard_required = true;
+            return Err("confirmation_required");
+        }
         self.opened = None;
         self.key = None;
+        self.last_activity = None;
+        self.dirty = false;
+        self.discard_required = false;
+        Ok(())
     }
 }
 
@@ -230,7 +406,7 @@ mod tests {
         assert_eq!(root.entries[0].title, "Synthetic title");
         assert!(!released.load(Ordering::SeqCst));
         assert!(state.clear_key().is_err());
-        state.lock();
+        state.lock(false).unwrap();
         assert!(state.status().root.is_none());
         assert!(released.load(Ordering::SeqCst));
     }
@@ -272,5 +448,116 @@ mod tests {
         let mut vault = synthetic();
         vault.root.entries[0].fields[0].protected = true;
         assert_eq!(summarize(&vault.root).entries[0].title, "(untitled)");
+    }
+
+    #[test]
+    fn inactivity_lock_and_activity_reset() {
+        let mut state = session();
+        state
+            .unlock_with(Some(Zeroizing::new("synthetic".into())), |_, _, _| {
+                Ok((synthetic(), Box::new(())))
+            })
+            .unwrap();
+        let start = state.last_activity.unwrap();
+        state.activity(start + IDLE_TIMEOUT - Duration::from_secs(1));
+        state.expire(start + IDLE_TIMEOUT);
+        assert!(state.status().root.is_some());
+        state.expire(start + IDLE_TIMEOUT * 2);
+        assert!(state.status().root.is_none());
+    }
+
+    #[test]
+    fn crud_search_and_failed_save_preserve_changes() {
+        use crate::edit::{Change, FieldName};
+
+        let mut state = session();
+        state
+            .unlock_with(Some(Zeroizing::new("synthetic".into())), |_, _, _| {
+                Ok((synthetic(), Box::new(())))
+            })
+            .unwrap();
+        state
+            .edit(Edit::Create {
+                group: [0; 16],
+                id: [2; 16],
+                changes: vec![Change {
+                    field: FieldName::Title,
+                    value: Zeroizing::new("New synthetic".into()),
+                }],
+            })
+            .unwrap();
+        assert_eq!(state.search("NEW").unwrap(), vec![[2; 16]]);
+        state
+            .edit(Edit::Update {
+                id: [2; 16],
+                changes: vec![Change {
+                    field: FieldName::Title,
+                    value: Zeroizing::new("Changed".into()),
+                }],
+            })
+            .unwrap();
+        assert_eq!(state.search("changed").unwrap(), vec![[2; 16]]);
+        assert!(state.search("not-a-real-password").unwrap().is_empty());
+        state.edit(Edit::Delete { id: [1; 16] }).unwrap();
+        assert_eq!(state.search("").unwrap(), vec![[2; 16]]);
+        assert_eq!(state.save(), Err("storage_unavailable"));
+        assert!(state.has_unsaved_changes());
+        let start = state.last_activity.unwrap();
+        state.expire(start + IDLE_TIMEOUT);
+        assert!(state.status().root.is_none());
+        assert!(state.status().discard_required);
+        assert_eq!(state.lock(false), Err("confirmation_required"));
+        assert!(state.opened.is_some());
+        state.lock(true).unwrap();
+        assert!(state.opened.is_none());
+    }
+
+    #[test]
+    fn protected_field_access_is_explicit_and_unrelated_fields_survive_edit() {
+        use crate::edit::{Change, FieldName};
+        let mut state = session();
+        state
+            .unlock_with(Some(Zeroizing::new("synthetic".into())), |_, _, _| {
+                let mut vault = synthetic();
+                vault.root.entries[0].fields.push(Field {
+                    name: "Custom".into(),
+                    value: "preserve".into(),
+                    protected: true,
+                });
+                Ok((vault, Box::new(())))
+            })
+            .unwrap();
+        let detail = state.entry_detail([1; 16]).unwrap();
+        assert!(detail
+            .fields
+            .iter()
+            .find(|field| field.field == FieldName::Password)
+            .unwrap()
+            .value
+            .is_none());
+        state
+            .edit(Edit::Update {
+                id: [1; 16],
+                changes: vec![Change {
+                    field: FieldName::Title,
+                    value: Zeroizing::new("Updated".into()),
+                }],
+            })
+            .unwrap();
+        assert_eq!(
+            state
+                .field([1; 16], FieldName::Password)
+                .unwrap()
+                .expose_secret(),
+            "not-a-real-password"
+        );
+        assert!(state
+            .entry([1; 16])
+            .unwrap()
+            .fields
+            .iter()
+            .any(|field| field.name == "Custom" && field.protected && field.value == "preserve"));
+        state.lock(true).unwrap();
+        assert!(state.field([1; 16], FieldName::Password).is_err());
     }
 }

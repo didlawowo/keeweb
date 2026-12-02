@@ -2,13 +2,23 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
   "description": "Local main window only; dialogs are invoked by Rust, not the WebView",
-  "windows": ["main"],
+  "windows": [
+    "main"
+  ],
   "permissions": [
     "allow-vault-status",
     "allow-select-vault",
     "allow-select-key",
     "allow-clear-key",
     "allow-unlock-vault",
-    "allow-lock-vault"
+    "allow-lock-vault",
+    "allow-edit-entry",
+    "allow-search-entries",
+    "allow-entry-detail",
+    "allow-save-vault",
+    "allow-generate-password",
+    "allow-entry-totp",
+    "allow-copy-entry",
+    "allow-set-clipboard-enabled"
   ]
 }
