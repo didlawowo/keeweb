@@ -10,6 +10,44 @@ use crate::{EntryId, ReadError, ReadLimits};
 /// An ordered, all-or-nothing batch of entry operations.
 ///
 /// Values are intentionally not exposed through Debug or Display.
+///
+/// # Example
+///
+/// The caller supplies authenticated source bytes, credentials and existing
+/// entry identifiers. Preparation stages an encrypted candidate without
+/// replacing the original; dropping the candidate removes the staging file.
+///
+/// ```no_run
+/// use std::path::Path;
+/// use vault_core::{
+///     DatabaseKey, EntryId, KeepassWriter, PatchOp, ReadLimits, VaultPatch, VaultWriter, WriteError,
+/// };
+///
+/// fn prepare_example(
+///     source: &[u8],
+///     key: DatabaseKey,
+///     entry_id: EntryId,
+///     destination: &Path,
+/// ) -> Result<(), WriteError> {
+///     let mut patch = VaultPatch::default();
+///     patch.update_field(entry_id, "Title".into(), "Example".into());
+///     patch.ops.push(PatchOp::UpdateField {
+///         entry: entry_id,
+///         name: "UserName".into(),
+///         value: "example".into(),
+///     });
+///
+///     let candidate = KeepassWriter.prepare_patch(
+///         source,
+///         key,
+///         &patch,
+///         destination,
+///         &ReadLimits::default(),
+///     )?;
+///     drop(candidate);
+///     Ok(())
+/// }
+/// ```
 #[derive(Default)]
 pub struct VaultPatch {
     pub ops: Vec<PatchOp>,
