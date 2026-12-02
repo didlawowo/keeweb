@@ -49,6 +49,7 @@ function closeGenerator(): void {
     preview.value = '';
     useGenerated.disabled = true;
     generatorPanel.hidden = true;
+    element('generator-open').setAttribute('aria-expanded', 'false');
 }
 function maskDraft(): void {
     const input = inputs.get('Password')!;
@@ -354,9 +355,12 @@ element('delete').addEventListener('click', () => {
     });
 });
 element('generator-open').addEventListener('click', () => {
-    if (!target || busy) return;
+    // Opening the panel is local UI state; a concurrent status poll must not swallow the click.
+    if (!target || !viewState.root || editor.hidden) return;
     generatorPanel.hidden = false;
+    element('generator-open').setAttribute('aria-expanded', 'true');
     element('generate').focus();
+    generatorPanel.scrollIntoView({ block: 'nearest', inline: 'end' });
 });
 element('generator-close').addEventListener('click', () => {
     closeGenerator();

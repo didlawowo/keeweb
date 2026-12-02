@@ -22,6 +22,8 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+/* Keep the inline SVG sprite out of layout without inline styles (strict CSP). */
+.icon-symbols { position: absolute; width: 0; height: 0; overflow: hidden; }
 body { margin: 0; color: var(--text); background: var(--bg); }
 main { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
 h1, h2, p { margin: 0; }
@@ -62,7 +64,7 @@ input[type=checkbox], input[type=range] { accent-color: var(--accent); }
 .groups { flex: 0 0 var(--groups); background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; }
 .entries { flex: 0 0 var(--entries); background: var(--list); border-right: 1px solid var(--line); }
 .detail { flex: 1 0 260px; background: var(--bg); padding: 20px 24px; }
-.generator { flex: 0 0 var(--generator); padding: 16px; border-left: 1px solid var(--line); background: var(--panel); }
+.generator { flex: 0 0 var(--generator); width: var(--generator); min-width: var(--generator); max-width: var(--generator); padding: 16px; border-left: 1px solid var(--line); background: var(--panel); }
 .section-heading { color: var(--muted); font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: .06em; padding: 16px 12px 8px; }
 #groups, #tree { padding: 0 6px 8px; }
 #groups { flex: 1; }
