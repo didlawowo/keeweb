@@ -482,9 +482,11 @@ fn remove_live(node: &mut Node, uuid: &str) -> bool {
         return false;
     }
     if node.name == "Group" {
-        if let Some(index) = node.children.iter().position(|child| {
-            child.name == "Entry" && child_text(child, "UUID") == Some(uuid)
-        }) {
+        if let Some(index) = node
+            .children
+            .iter()
+            .position(|child| child.name == "Entry" && child_text(child, "UUID") == Some(uuid))
+        {
             node.children.remove(index);
             return true;
         }
@@ -562,8 +564,8 @@ fn new_entry(id: &[u8; 16], fields: &[(String, String, bool)], times: &keepass::
 fn apply_op(root: &mut Node, op: &PatchOp, times: Option<&keepass::db::Times>) -> Result<()> {
     match op {
         PatchOp::UpdateField { entry, name, value } => {
-            let entry = find_live(root, "Entry", &uuid_text(entry))
-                .ok_or(WriteError::MissingField)?;
+            let entry =
+                find_live(root, "Entry", &uuid_text(entry)).ok_or(WriteError::MissingField)?;
             let mut fields = entry.children.iter_mut().filter(|child| {
                 child.name == "String" && child_text(child, "Key") == Some(name.as_str())
             });
@@ -571,7 +573,10 @@ fn apply_op(root: &mut Node, op: &PatchOp, times: Option<&keepass::db::Times>) -
             if fields.next().is_some() {
                 return Err(loss("Entry/String"));
             }
-            let mut values = field.children.iter_mut().filter(|child| child.name == "Value");
+            let mut values = field
+                .children
+                .iter_mut()
+                .filter(|child| child.name == "Value");
             let target = values.next().ok_or(WriteError::MissingField)?;
             if values.next().is_some() {
                 return Err(loss("Entry/String/Value"));
@@ -585,8 +590,8 @@ fn apply_op(root: &mut Node, op: &PatchOp, times: Option<&keepass::db::Times>) -
             entry,
             fields,
         } => {
-            let parent = find_live(root, "Group", &uuid_text(group))
-                .ok_or(WriteError::MissingField)?;
+            let parent =
+                find_live(root, "Group", &uuid_text(group)).ok_or(WriteError::MissingField)?;
             let times = times.ok_or(WriteError::Verification)?;
             parent.children.push(new_entry(entry, fields, times));
         }
@@ -665,17 +670,42 @@ mod tests {
         let expected = new_entry(&[3; 16], &fields, &times);
         let mut candidate = expected.clone();
         let strict = context(true);
-        compare(&expected, &candidate, "/KeePassFile/Root/Group/Entry", &strict, false, false)?;
+        compare(
+            &expected,
+            &candidate,
+            "/KeePassFile/Root/Group/Entry",
+            &strict,
+            false,
+            false,
+        )?;
         candidate.children.push(leaf("VendorExtra", ""));
         assert!(matches!(
-            compare(&expected, &candidate, "/KeePassFile/Root/Group/Entry", &strict, false, false),
+            compare(
+                &expected,
+                &candidate,
+                "/KeePassFile/Root/Group/Entry",
+                &strict,
+                false,
+                false
+            ),
             Err(WriteError::XmlLoss(_))
         ));
         let mut candidate = expected.clone();
-        let times = candidate.children.iter_mut().find(|n| n.name == "Times").ok_or_else(syntax)?;
+        let times = candidate
+            .children
+            .iter_mut()
+            .find(|n| n.name == "Times")
+            .ok_or_else(syntax)?;
         times.children.push(leaf("VendorExtra", ""));
         assert!(matches!(
-            compare(&expected, &candidate, "/KeePassFile/Root/Group/Entry", &strict, false, false),
+            compare(
+                &expected,
+                &candidate,
+                "/KeePassFile/Root/Group/Entry",
+                &strict,
+                false,
+                false
+            ),
             Err(WriteError::XmlLoss(_))
         ));
         Ok(())

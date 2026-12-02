@@ -345,18 +345,22 @@ fn patch_updates_current_values_and_preserves_history() -> Result<(), Box<dyn st
     assert!(expected == Database::parse(&bytes, key())?);
     let reopened = read(&bytes, key(), &limits)?;
     let entry = reopened.root.entries.first().ok_or("missing entry")?;
-    assert!(entry.fields.iter().any(|f| f.name == "Title"
-        && f.value == "Updated title"
-        && !f.protected));
-    assert!(entry.fields.iter().any(|f| f.name == "Password"
-        && f.value == "updated-fake-password"
-        && f.protected));
-    assert!(entry.history.iter().any(|h| h.fields.iter().any(|f| {
-        f.name == "Password" && f.value == "old-fake-password" && f.protected
-    })));
-    assert!(entry.history.iter().any(|h| h.fields.iter().any(|f| {
-        f.name == "Title" && f.value == "Historical title" && !f.protected
-    })));
+    assert!(entry
+        .fields
+        .iter()
+        .any(|f| f.name == "Title" && f.value == "Updated title" && !f.protected));
+    assert!(entry
+        .fields
+        .iter()
+        .any(|f| f.name == "Password" && f.value == "updated-fake-password" && f.protected));
+    assert!(entry.history.iter().any(|h| h
+        .fields
+        .iter()
+        .any(|f| { f.name == "Password" && f.value == "old-fake-password" && f.protected })));
+    assert!(entry.history.iter().any(|h| h
+        .fields
+        .iter()
+        .any(|f| { f.name == "Title" && f.value == "Historical title" && !f.protected })));
     assert!(fs::read(&target)? == source);
     Ok(())
 }
