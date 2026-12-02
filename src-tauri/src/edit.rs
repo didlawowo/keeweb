@@ -191,9 +191,10 @@ pub fn apply(root: &mut Group, edit: Edit) -> Result<(), &'static str> {
             // an unprotected secret. Never present such an edit as protected.
             if changes.iter().any(|change| {
                 change.field.protected()
-                    && entry.fields.iter().any(|field| {
-                        field.name == change.field.name() && !field.protected
-                    })
+                    && entry
+                        .fields
+                        .iter()
+                        .any(|field| field.name == change.field.name() && !field.protected)
             }) {
                 return Err("unsupported_edit");
             }

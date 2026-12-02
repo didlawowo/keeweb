@@ -1,9 +1,9 @@
 //! State and redacted WebView projection. A storage lease must outlive the
 //! unlocked vault. No path, protected field, key or attachment is serialized.
 
-use std::path::PathBuf;
 #[cfg(test)]
 use std::path::Path;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -500,10 +500,7 @@ mod tests {
         assert!(state.search("not-a-real-password").unwrap().is_empty());
         state.edit(Edit::Delete { id: [1; 16] }).unwrap();
         assert_eq!(state.search("").unwrap(), vec![[2; 16]]);
-        assert_eq!(
-            state.save(),
-            Err("storage_unavailable")
-        );
+        assert_eq!(state.save(), Err("storage_unavailable"));
         assert!(state.has_unsaved_changes());
         let start = state.last_activity.unwrap();
         state.expire(start + IDLE_TIMEOUT);

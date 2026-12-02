@@ -31,8 +31,8 @@ impl TestDir {
                 Err(error) => panic!("synthetic test directory: {error}"),
             }
         };
-        let generator = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../tests/roundtrip/generate.cjs");
+        let generator =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/roundtrip/generate.cjs");
         assert!(Command::new("node")
             .arg(generator)
             .arg(&dir.0)
@@ -45,7 +45,11 @@ impl TestDir {
     fn assert_no_staging(&self, before: usize) {
         assert_eq!(fs::read_dir(&self.0).unwrap().count(), before);
         assert!(fs::read_dir(&self.0).unwrap().all(|entry| {
-            entry.unwrap().path().extension().is_some_and(|ext| ext == "kdbx")
+            entry
+                .unwrap()
+                .path()
+                .extension()
+                .is_some_and(|ext| ext == "kdbx")
         }));
     }
 }
@@ -107,7 +111,12 @@ fn ordered_crud_save_reopen_and_renew_lease() {
     // Update twice, create twice, update then delete one created entry.
     update(&mut session, current, FieldName::Title, "Intermediate");
     update(&mut session, current, FieldName::Title, "Final title");
-    update(&mut session, current, FieldName::Password, "updated-fake-password");
+    update(
+        &mut session,
+        current,
+        FieldName::Password,
+        "updated-fake-password",
+    );
     for id in [new_id, temporary] {
         session
             .edit(Edit::Create {
@@ -138,9 +147,14 @@ fn ordered_crud_save_reopen_and_renew_lease() {
     dir.assert_no_staging(before);
     let first = read_model(&path);
     let created = edit::entry(&first.root, new_id).unwrap();
-    assert!(created.fields.iter().any(|f| f.name == "Title" && f.value == "Created final"));
-    assert!(created.fields.iter().any(|f| f.name == "Password"
-        && f.value == "created-fake-password" && f.protected));
+    assert!(created
+        .fields
+        .iter()
+        .any(|f| f.name == "Title" && f.value == "Created final"));
+    assert!(created
+        .fields
+        .iter()
+        .any(|f| f.name == "Password" && f.value == "created-fake-password" && f.protected));
     assert!(edit::entry(&first.root, temporary).is_none());
 
     // A second save must use the new encrypted source, not replay the old
@@ -159,26 +173,37 @@ fn ordered_crud_save_reopen_and_renew_lease() {
     assert!(second.search("Created final").unwrap().is_empty());
     assert!(second.search("Will be deleted").unwrap().is_empty());
     assert_eq!(
-        second.field(current, FieldName::Password).unwrap().expose_secret(),
+        second
+            .field(current, FieldName::Password)
+            .unwrap()
+            .expose_secret(),
         "updated-fake-password"
     );
     let reopened = read_model(&path);
     let entry = edit::entry(&reopened.root, current).unwrap();
-    assert!(entry.fields.iter().any(|f| f.name == "Password"
-        && f.value == "updated-fake-password" && f.protected));
-    assert!(entry.fields.iter().any(|f| f.name == "VendorField" && f.value == "synthetic & custom"));
-    assert!(entry.history.iter().any(|h| h.fields.iter().any(|f| {
-        f.name == "Password" && f.value == "old-fake-password" && f.protected
-    })));
-    assert!(entry.history.iter().any(|h| h.fields.iter().any(|f| {
-        f.name == "Title" && f.value == "Historical title"
-    })));
+    assert!(entry
+        .fields
+        .iter()
+        .any(|f| f.name == "Password" && f.value == "updated-fake-password" && f.protected));
+    assert!(entry
+        .fields
+        .iter()
+        .any(|f| f.name == "VendorField" && f.value == "synthetic & custom"));
+    assert!(entry.history.iter().any(|h| h
+        .fields
+        .iter()
+        .any(|f| { f.name == "Password" && f.value == "old-fake-password" && f.protected })));
+    assert!(entry.history.iter().any(|h| h
+        .fields
+        .iter()
+        .any(|f| { f.name == "Title" && f.value == "Historical title" })));
     let untouched = edit::entry(&reopened.root, sibling).unwrap();
     let old = edit::entry(&original.root, sibling).unwrap();
     assert_eq!(untouched.fields.len(), old.fields.len());
-    assert!(old.fields.iter().all(|f| untouched.fields.iter().any(|g| {
-        f.name == g.name && f.value == g.value && f.protected == g.protected
-    })));
+    assert!(old.fields.iter().all(|f| untouched
+        .fields
+        .iter()
+        .any(|g| { f.name == g.name && f.value == g.value && f.protected == g.protected })));
     assert_eq!(untouched.history.len(), old.history.len());
     dir.assert_no_staging(before);
 }
@@ -212,7 +237,12 @@ fn missing_field_patch_is_not_published_and_stays_dirty() {
     let mut session = open(&path);
     let id = session.search("Synthetic title").unwrap()[0];
     // T16 can only replace an existing field. Notes is absent in this fixture.
-    update(&mut session, id, FieldName::Notes, "Unrepresentable addition");
+    update(
+        &mut session,
+        id,
+        FieldName::Notes,
+        "Unrepresentable addition",
+    );
     assert_eq!(session.save(), Err("not_found"));
     assert!(session.has_unsaved_changes());
     assert!(fs::read(&path).unwrap() == original);

@@ -6,7 +6,9 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 use std::time::SystemTime;
 
-use vault_core::{DatabaseKey, KeepassWriter, ReadError, ReadLimits, Vault, VaultPatch, VaultWriter, WriteError};
+use vault_core::{
+    DatabaseKey, KeepassWriter, ReadError, ReadLimits, Vault, VaultPatch, VaultWriter, WriteError,
+};
 use vault_storage::{replace_with, FileLease};
 use zeroize::Zeroizing;
 
@@ -137,7 +139,11 @@ impl Storage {
         Err(code)
     }
 
-    pub(crate) fn save(&mut self, destination: &Path, patch: &VaultPatch) -> Result<(), &'static str> {
+    pub(crate) fn save(
+        &mut self,
+        destination: &Path,
+        patch: &VaultPatch,
+    ) -> Result<(), &'static str> {
         if let Some(code) = self.uncertain {
             return Err(code);
         }
@@ -189,7 +195,8 @@ impl Storage {
         let Ok(lease) = FileLease::open_exclusive(destination, max) else {
             return self.freeze("lease_unavailable");
         };
-        let same_bytes = staged.with_bytes(|expected| lease.with_bytes(|actual| actual == expected));
+        let same_bytes =
+            staged.with_bytes(|expected| lease.with_bytes(|actual| actual == expected));
         if !same_bytes || !stamp.matches(destination) {
             return self.freeze("publication_uncertain");
         }
