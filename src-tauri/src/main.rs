@@ -132,10 +132,15 @@ fn entry_detail(
 }
 
 #[tauri::command]
-fn save_vault(state: State<'_, Mutex<Session>>) -> CommandResult {
-    let mut session = state.lock().map_err(|_| "internal")?;
-    session.save_with(|_| Err("storage_unavailable"))?;
-    Ok(session.status())
+async fn save_vault(app: AppHandle) -> CommandResult {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Mutex<Session>>();
+        let mut session = state.lock().map_err(|_| "internal")?;
+        session.save()?;
+        Ok(session.status())
+    })
+    .await
+    .map_err(|_| "internal")?
 }
 
 #[tauri::command]

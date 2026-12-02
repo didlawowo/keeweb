@@ -11,4 +11,6 @@ pub use header::{inspect_header, Header, ReadError, ReadLimits, Version};
 pub use keepass::DatabaseKey;
 pub use model::{Attachment, Entry, EntryId, Field, Group, GroupId, Vault};
 pub use reader::{open, read};
-pub use writer::{Candidate, FieldEdit, KeepassWriter, VaultWriter, WriteError};
+pub use writer::{
+    Candidate, FieldEdit, KeepassWriter, PatchOp, VaultPatch, VaultWriter, WriteError,
+};

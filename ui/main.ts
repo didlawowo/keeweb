@@ -70,7 +70,15 @@ function allowDraftDiscard(): boolean {
 }
 function report(error: unknown): void {
     const messages: Record<string, string> = {
-        storage_unavailable: 'Saving is not available yet. Changes have not been saved.',
+        storage_unavailable: 'Storage unavailable. Changes have not been saved.',
+        conflict: 'The vault file changed externally. Save refused; edits are retained.',
+        xml_loss: 'The vault contains data that cannot be preserved. Save refused; edits are retained.',
+        storage_io: 'Storage write failed. Edits are retained.',
+        unsupported_write: 'This vault format cannot be saved. Edits are retained.',
+        verification_failed: 'Candidate verification failed. Edits are retained.',
+        unsupported_edit: 'This field protection cannot be changed safely.',
+        publication_uncertain: 'Publication or durability could not be verified. The file may have changed; the session is frozen. Reopen to inspect.',
+        lease_unavailable: 'The replacement was published but its lock could not be renewed. The session is frozen. Reopen to inspect.',
         invalid_input: 'Invalid input, unreadable file, size limit exceeded, or unsupported TOTP configuration.',
         invalid_vault: 'Invalid or unsupported vault format.',
         invalid_credentials: 'Unable to authenticate the vault. Credentials may be incorrect or the vault may be damaged.',
@@ -78,7 +86,7 @@ function report(error: unknown): void {
         clipboard_disabled: 'Clipboard copying is disabled.',
         clipboard_unavailable: 'Native clipboard unavailable.',
         locked: 'Vault locked or already in use.',
-        not_found: 'Entry or field not found.',
+        not_found: 'Entry or field not found; adding fields to an existing entry is not supported by this writer.',
         entropy_unavailable: 'Secure randomness unavailable.'
     };
     message.textContent = typeof error === 'string' && Object.hasOwn(messages, error) ? messages[error] : 'Operation failed.';

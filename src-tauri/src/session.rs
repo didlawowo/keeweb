@@ -1,14 +1,17 @@
 //! State and redacted WebView projection. A storage lease must outlive the
 //! unlocked vault. No path, protected field, key or attachment is serialized.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+#[cfg(test)]
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use vault_core::{Entry, EntryId, Group, Vault};
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::edit::{self, Edit, EntryDetail, FieldName};
+use crate::edit::{self, Edit, EntryDetail, FieldName, PreparedPatch};
+use crate::storage_open::Storage;
 use vault_security::secrets::SecretString;
 
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
@@ -70,7 +73,7 @@ pub(crate) fn scrub_entry(entry: &mut Entry) {
     }
 }
 
-fn scrub_group(group: &mut Group) {
+pub(crate) fn scrub_group(group: &mut Group) {
     group.name.zeroize();
     for entry in &mut group.entries {
         scrub_entry(entry);
@@ -82,8 +85,11 @@ fn scrub_group(group: &mut Group) {
 
 struct Opened {
     vault: Vault,
-    // The exclusive encrypted snapshot lease is held until lock/drop.
-    _lease: Box<dyn Send>,
+    // Production storage owns the encrypted snapshot, credentials and lease.
+    storage: Option<Storage>,
+    journal: Vec<Edit>,
+    #[cfg(test)]
+    _test_lease: Option<Box<dyn Send>>,
 }
 
 impl Drop for Opened {
@@ -150,10 +156,42 @@ impl Session {
 
     /// Production unlock through the storage lease and bounded KDBX reader.
     pub fn unlock(&mut self, password: Option<Zeroizing<String>>) -> Result<(), &'static str> {
-        self.unlock_with(password, crate::storage_open::open)
+        self.validate_unlock(&password)?;
+        let selected = self.selected.as_deref().ok_or("invalid_input")?;
+        let (vault, storage) = crate::storage_open::open(
+            selected,
+            self.key.as_deref(),
+            password.as_ref().map(|value| value.as_str()),
+        )?;
+        self.start(Opened {
+            vault,
+            storage: Some(storage),
+            journal: Vec::new(),
+            #[cfg(test)]
+            _test_lease: None,
+        });
+        Ok(())
     }
 
-    pub fn unlock_with(
+    fn validate_unlock(&self, password: &Option<Zeroizing<String>>) -> Result<(), &'static str> {
+        if self.opened.is_some()
+            || (password.is_none() && self.key.is_none())
+            || password.as_ref().is_some_and(|value| value.len() > 4096)
+        {
+            return Err("invalid_input");
+        }
+        Ok(())
+    }
+
+    fn start(&mut self, opened: Opened) {
+        self.opened = Some(opened);
+        self.last_activity = Some(Instant::now());
+        self.dirty = false;
+        self.discard_required = false;
+    }
+
+    #[cfg(test)]
+    fn unlock_with(
         &mut self,
         password: Option<Zeroizing<String>>,
         open: impl FnOnce(
@@ -162,25 +200,19 @@ impl Session {
             Option<&str>,
         ) -> Result<(Vault, Box<dyn Send>), &'static str>,
     ) -> Result<(), &'static str> {
-        if self.opened.is_some()
-            || (password.is_none() && self.key.is_none())
-            || password.as_ref().is_some_and(|value| value.len() > 4096)
-        {
-            return Err("invalid_input");
-        }
+        self.validate_unlock(&password)?;
         let selected = self.selected.as_deref().ok_or("invalid_input")?;
         let (vault, lease) = open(
             selected,
             self.key.as_deref(),
             password.as_ref().map(|value| value.as_str()),
         )?;
-        self.opened = Some(Opened {
+        self.start(Opened {
             vault,
-            _lease: lease,
+            storage: None,
+            journal: Vec::new(),
+            _test_lease: Some(lease),
         });
-        self.last_activity = Some(Instant::now());
-        self.dirty = false;
-        self.discard_required = false;
         Ok(())
     }
 
@@ -190,7 +222,8 @@ impl Session {
             return Err("confirmation_required");
         }
         let opened = self.opened.as_mut().ok_or("locked")?;
-        edit::apply(&mut opened.vault.root, change)?;
+        edit::apply(&mut opened.vault.root, change.clone())?;
+        opened.journal.push(change);
         self.dirty = true;
         Ok(())
     }
@@ -204,17 +237,30 @@ impl Session {
         edit::search(&opened.vault.root, query)
     }
 
-    /// The callback must perform verified encrypted persistence. Failure leaves
-    /// the in-memory changes dirty. Production save awaits T16 (#41).
-    pub fn save_with(
-        &mut self,
-        save: impl FnOnce(&Vault) -> Result<(), &'static str>,
-    ) -> Result<(), &'static str> {
-        let opened = self.opened.as_ref().ok_or("locked")?;
-        save(&opened.vault)?;
+    /// Prepare a verified ordered patch, atomically publish, then renew the
+    /// lease. Never clear the journal on an error.
+    pub fn save(&mut self) -> Result<(), &'static str> {
+        let opened = self.opened.as_mut().ok_or("locked")?;
+        if !self.dirty {
+            return Ok(());
+        }
+        let selected = self.selected.as_deref().ok_or("invalid_input")?;
+        let storage = opened.storage.as_mut().ok_or("storage_unavailable")?;
+        let patch = PreparedPatch::from_edits(&opened.journal);
+        if let Err(error) = storage.save(selected, &patch.0) {
+            if storage.uncertain() {
+                // Publication may have happened, but ownership/durability
+                // could not be proved. Freeze; don't replay the old journal.
+                self.discard_required = true;
+            }
+            return Err(error);
+        }
+        opened.journal.clear();
         self.dirty = false;
         if self.discard_required {
             self.lock(false)?;
+        } else {
+            self.last_activity = Some(Instant::now());
         }
         Ok(())
     }
@@ -455,7 +501,7 @@ mod tests {
         state.edit(Edit::Delete { id: [1; 16] }).unwrap();
         assert_eq!(state.search("").unwrap(), vec![[2; 16]]);
         assert_eq!(
-            state.save_with(|_| Err("storage_unavailable")),
+            state.save(),
             Err("storage_unavailable")
         );
         assert!(state.has_unsaved_changes());

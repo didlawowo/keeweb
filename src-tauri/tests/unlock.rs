@@ -1,7 +1,7 @@
 //! Production session unlock integration tests, with only synthetic fixtures.
 
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -202,16 +202,22 @@ fn failed_save_on_real_unlocked_fixture_keeps_dirty_state_and_lease() {
             }],
         })
         .unwrap();
-    assert_eq!(
-        session.save_with(|_| Err("storage_unavailable")),
-        Err("storage_unavailable")
-    );
+    // Simulate a non-cooperating external writer. Length changes ensure
+    // conflict detection even on filesystems with coarse mtime granularity.
+    let original = fs::read(&path).unwrap();
+    let mut external = fs::OpenOptions::new().append(true).open(&path).unwrap();
+    external.write_all(b"external synthetic change").unwrap();
+    drop(external);
+    let changed = fs::read(&path).unwrap();
+    assert_eq!(session.save(), Err("conflict"));
+    assert!(fs::read(&path).unwrap() == changed);
     assert!(session.has_unsaved_changes());
     assert_eq!(session.search("Updated synthetic").unwrap(), vec![id]);
     assert!(FileLease::open_exclusive(&path, max_bytes()).is_err());
     assert_eq!(session.lock(false), Err("confirmation_required"));
     session.lock(true).unwrap();
     assert_locked(&session);
+    fs::write(&path, original).unwrap();
     session.unlock(password(PASSWORD)).unwrap();
     assert_eq!(session.search("Synthetic example").unwrap(), vec![id]);
     session.lock(false).unwrap();

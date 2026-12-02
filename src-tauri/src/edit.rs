@@ -1,7 +1,7 @@
 //! In-memory edits against vault-core. Persistence is deliberately external.
 
 use serde::{Deserialize, Deserializer, Serialize};
-use vault_core::{Entry, EntryId, Field, Group, GroupId};
+use vault_core::{Entry, EntryId, Field, Group, GroupId, PatchOp, VaultPatch};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::session::scrub_entry;
@@ -33,7 +33,7 @@ impl FieldName {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Change {
     pub field: FieldName,
@@ -82,6 +82,7 @@ impl Request {
     }
 }
 
+#[derive(Clone)]
 pub enum Edit {
     Create {
         group: GroupId,
@@ -186,6 +187,16 @@ pub fn apply(root: &mut Group, edit: Edit) -> Result<(), &'static str> {
         Edit::Update { id, changes } => {
             validate(&changes)?;
             let entry = entry_mut(root, id).ok_or("not_found")?;
+            // T16 preserves the existing field protection and cannot upgrade
+            // an unprotected secret. Never present such an edit as protected.
+            if changes.iter().any(|change| {
+                change.field.protected()
+                    && entry.fields.iter().any(|field| {
+                        field.name == change.field.name() && !field.protected
+                    })
+            }) {
+                return Err("unsupported_edit");
+            }
             apply_changes(entry, changes);
         }
         Edit::Delete { id } => {
@@ -266,4 +277,65 @@ pub fn detail(entry: &Entry) -> EntryDetail {
     })
     .collect();
     EntryDetail { fields }
+}
+
+/// The ordered journal stores zeroizing values. The core patch API owns plain
+/// Strings, so scrub the temporary patch on every return path.
+pub(crate) struct PreparedPatch(pub VaultPatch);
+
+impl PreparedPatch {
+    pub(crate) fn from_edits(edits: &[Edit]) -> Self {
+        let mut patch = Self(VaultPatch::default());
+        for edit in edits {
+            match edit {
+                Edit::Create { group, id, changes } => {
+                    patch.0.create_entry(
+                        *group,
+                        *id,
+                        changes
+                            .iter()
+                            .map(|change| {
+                                (
+                                    change.field.name().into(),
+                                    change.value.to_string(),
+                                    change.field.protected(),
+                                )
+                            })
+                            .collect(),
+                    );
+                }
+                Edit::Update { id, changes } => {
+                    for change in changes {
+                        patch.0.update_field(
+                            *id,
+                            change.field.name().into(),
+                            change.value.to_string(),
+                        );
+                    }
+                }
+                Edit::Delete { id } => patch.0.delete_entry(*id),
+            }
+        }
+        patch
+    }
+}
+
+impl Drop for PreparedPatch {
+    fn drop(&mut self) {
+        for op in &mut self.0.ops {
+            match op {
+                PatchOp::UpdateField { name, value, .. } => {
+                    name.zeroize();
+                    value.zeroize();
+                }
+                PatchOp::CreateEntry { fields, .. } => {
+                    for (name, value, _) in fields {
+                        name.zeroize();
+                        value.zeroize();
+                    }
+                }
+                PatchOp::DeleteEntry { .. } => {}
+            }
+        }
+    }
 }
