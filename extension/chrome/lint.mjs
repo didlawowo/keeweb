@@ -13,4 +13,4 @@ for (const file of readdirSync('src').filter(name => name.endsWith('.ts'))) {
   assert.doesNotMatch(source, /[ \t]+$/m, file);
   assert.ok(source.endsWith('\n'), file);
 }
-assert.doesNotMatch(readFileSync('popup.html', 'utf8'), /https?:|on\w+\s*=|<script(?![^>]*\bsrc=)/i);
+assert.doesNotMatch(readFileSync('popup.html', 'utf8'), /https?:|\son\w+\s*=|<script(?![^>]*\bsrc=)/i);

@@ -59,12 +59,13 @@ function entries(value: unknown): value is Entry[] {
 function state(value: unknown): value is State { return value === 'locked' || value === 'unlocked'; }
 export function request<K extends Op>(id: string, op: K, payload: RequestPayload[K]) {
   const origin = (value: unknown) => typeof value === 'string' && sameOrigin(value, value);
+  const candidate: unknown = payload;
   let valid = false;
   switch (op) {
-    case 'hello': valid = exact(payload, ['client', 'contract']) && payload.client === 'extension' && payload.contract === 1; break;
-    case 'status': case 'lock': valid = exact(payload, []); break;
-    case 'match_origin': valid = exact(payload, ['origin']) && origin(payload.origin); break;
-    case 'reveal': valid = exact(payload, ['origin', 'entry_id']) && origin(payload.origin) && bounded(payload.entry_id, 128); break;
+    case 'hello': valid = exact(candidate, ['client', 'contract']) && candidate.client === 'extension' && candidate.contract === 1; break;
+    case 'status': case 'lock': valid = exact(candidate, []); break;
+    case 'match_origin': valid = exact(candidate, ['origin']) && origin(candidate.origin); break;
+    case 'reveal': valid = exact(candidate, ['origin', 'entry_id']) && origin(candidate.origin) && bounded(candidate.entry_id, 128); break;
   }
   if (!valid || !bounded(id, 128)) throw new ProtocolError('E_INVALID');
   const message = { v: 1, id, op, payload };
