@@ -9,39 +9,79 @@
 </head>
 <body>
   <main>
-    <header><h1>KeeWeb</h1><button id="save" type="button" disabled>Save vault</button><button id="lock" type="button" disabled>Lock vault</button></header>
-    <form id="unlock" autocomplete="off">
-      <h2>Open a local vault</h2>
-      <p><button id="select-vault" type="button">Select vault</button></p>
-      <p><label><input id="use-password" type="checkbox" checked> Use password</label></p>
-      <p><label for="password">Master password</label><input id="password" type="password" autocomplete="off" maxlength="4096"></p>
-      <p><button id="select-key" type="button">Select key file</button> <button id="clear-key" type="button" disabled>Clear key file</button></p>
-      <button id="open" type="submit" disabled>Unlock</button>
-    </form>
+    <header class="toolbar">
+      <div class="brand"><svg class="icon" aria-hidden="true"><use href="icons.svg#logo"></use></svg><h1>KeeWeb</h1></div>
+      <div class="searchbar" role="search"><svg class="icon" aria-hidden="true"><use href="icons.svg#search"></use></svg><input id="search" type="search" aria-label="Search vault" placeholder="Search vault" maxlength="1024" autocomplete="off" disabled><button id="search-button" type="button" class="icon-button" aria-label="Search" title="Search" disabled><svg class="icon" aria-hidden="true"><use href="icons.svg#search"></use></svg></button></div>
+      <div class="toolbar-actions">
+        <button id="new-entry" type="button" class="icon-button" aria-label="New entry in selected group" title="New entry" disabled><svg class="icon" aria-hidden="true"><use href="icons.svg#plus"></use></svg></button>
+        <button id="save" type="button" disabled><svg class="icon" aria-hidden="true"><use href="icons.svg#save"></use></svg> Save</button>
+        <button id="lock" type="button" class="icon-button" aria-label="Lock vault" title="Lock vault" disabled><svg class="icon" aria-hidden="true"><use href="icons.svg#lock"></use></svg></button>
+      </div>
+    </header>
     <p id="message" role="status" aria-live="polite"></p>
-    <section id="workspace" hidden>
-      <label>Search <input id="search" maxlength="1024" autocomplete="off"></label>
-      <button id="search-button" type="button">Search</button>
-      <label><input id="clipboard-enabled" type="checkbox" checked> Allow clipboard copy (30 s)</label>
-      <p id="dirty" role="status"></p>
-      <form id="editor" hidden autocomplete="off">
-        <h2 id="editor-title">Entry</h2>
-        <p>Protected values are not loaded. Change only fields you intend to replace. Unapplied drafts are cleared on automatic lock.</p>
-        <div id="fields"></div>
-        <label>Password length <input id="length" type="number" min="12" max="128" value="24"></label>
-        <button id="generate" type="button">Generate password</button>
-        <button id="apply" type="submit">Apply changes</button>
-        <button id="cancel" type="button">Cancel</button>
-        <button id="delete" type="button">Delete entry</button>
-        <button id="copy-password" type="button">Copy password</button>
-        <button id="copy-username" type="button">Copy username</button>
-        <button id="totp" type="button">Show TOTP</button>
-        <button id="copy-totp" type="button">Copy TOTP</button>
-        <output id="code" aria-live="polite"></output>
+    <div id="locked-view" class="locked-view">
+      <form id="unlock" autocomplete="off">
+        <div class="unlock-mark"><svg class="icon" aria-hidden="true"><use href="icons.svg#logo"></use></svg></div>
+        <h2>Open a local vault</h2>
+        <p class="muted">Unlock your KeePass database. Your data stays on this device.</p>
+        <button id="select-vault" type="button" class="file-button"><svg class="icon" aria-hidden="true"><use href="icons.svg#folder"></use></svg> Select vault</button>
+        <label class="check"><input id="use-password" type="checkbox" checked> Use password</label>
+        <label class="field-label" for="password">Master password</label>
+        <input id="password" type="password" autocomplete="off" maxlength="4096">
+        <div class="key-actions"><button id="select-key" type="button">Select key file</button><button id="clear-key" type="button" disabled>Clear key file</button></div>
+        <button id="open" class="primary" type="submit" disabled>Unlock</button>
       </form>
+      <p id="pending" hidden>Unsaved changes retained. Save or confirm discard using Lock vault.</p>
+    </div>
+    <section id="workspace" class="workspace" aria-label="Open vault" hidden>
+      <nav class="groups" aria-label="Groups">
+        <h2 class="section-heading">Groups</h2>
+        <div id="groups"></div>
+        <label class="check clipboard"><input id="clipboard-enabled" type="checkbox" checked> Clipboard copy (30 s)</label>
+      </nav>
+      <section class="entries" aria-label="Entries">
+        <h2 class="section-heading">Entries</h2>
+        <p id="result-count" class="result-count" role="status"></p>
+        <div id="tree" aria-label="Vault entries"></div>
+      </section>
+      <section class="detail" aria-label="Entry detail">
+        <div id="empty-detail" class="empty-detail"><svg class="icon" aria-hidden="true"><use href="icons.svg#key"></use></svg><p>Select an entry to view its details.</p></div>
+        <form id="editor" hidden autocomplete="off">
+          <div class="detail-heading"><span id="detail-avatar" class="avatar large" aria-hidden="true"></span><h2 id="editor-title">Entry</h2></div>
+          <div id="fields"></div>
+          <p class="muted editor-note">Protected values are not loaded. Change only fields you intend to replace. Unapplied drafts are cleared on automatic lock.</p>
+          <div class="detail-actions">
+            <button id="generator-open" type="button"><svg class="icon" aria-hidden="true"><use href="icons.svg#key"></use></svg> Generator</button>
+            <button id="apply" class="primary" type="submit">Apply changes</button>
+            <button id="cancel" type="button">Cancel</button>
+            <button id="delete" class="danger" type="button">Delete entry</button>
+          </div>
+          <div class="totp-actions">
+            <button id="totp" type="button">Show TOTP</button>
+            <button id="copy-totp" type="button">Copy TOTP</button>
+            <output id="code" aria-live="polite"></output>
+          </div>
+        </form>
+        <button id="copy-password" type="button" class="field-action" aria-label="Copy saved password" title="Copy saved password"><svg class="icon" aria-hidden="true"><use href="icons.svg#copy"></use></svg></button>
+        <button id="copy-username" type="button" class="field-action" aria-label="Copy saved username" title="Copy saved username"><svg class="icon" aria-hidden="true"><use href="icons.svg#copy"></use></svg></button>
+        <button id="reveal-draft" type="button" class="field-action" aria-label="Reveal password draft" title="Reveal password draft" disabled><svg class="icon" aria-hidden="true"><use href="icons.svg#eye"></use></svg></button>
+      </section>
+      <aside id="generator-panel" class="generator" aria-labelledby="generator-title" hidden>
+        <div class="panel-heading"><h2 id="generator-title">Password generator</h2><button id="generator-close" type="button" class="icon-button" aria-label="Close generator"><svg class="icon" aria-hidden="true"><use href="icons.svg#close"></use></svg></button></div>
+        <output id="preview" class="preview" aria-label="Generated password"></output>
+        <label for="length">Length: <output id="length-value">24</output></label>
+        <input id="length" type="range" min="12" max="128" value="24">
+        <fieldset><legend>Character classes (fixed by the native generator)</legend>
+          <label class="check"><input type="checkbox" checked disabled> Uppercase (ABC)</label>
+          <label class="check"><input type="checkbox" checked disabled> Lowercase (abc)</label>
+          <label class="check"><input type="checkbox" checked disabled> Digits (123)</label>
+          <label class="check"><input type="checkbox" checked disabled> Symbols (!@#)</label>
+        </fieldset>
+        <button id="generate" type="button">Generate password</button>
+        <button id="generator-use" class="primary" type="button" disabled>Use this password</button>
+      </aside>
     </section>
-    <div id="tree" aria-label="Vault groups and entries"></div>
-    <footer>Local only. A compromised device can read unlocked data.</footer>
+    <footer><span id="status-dot" class="status-dot" aria-hidden="true"></span><span id="dirty" role="status">Locked</span><span id="save-time"></span><span id="lock-time"></span><span class="footer-local">Local only</span></footer>
   </main>
 </body>
 </html>

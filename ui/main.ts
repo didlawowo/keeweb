@@ -36,18 +36,51 @@ let busy = false;
 let activity = false;
 let codeTimer = 0;
 let viewState: Status = { vault_selected: false, key_selected: false, root: null, dirty: false, discard_required: false };
+let selectedGroup: Id | null = null;
+let searchTimer = 0;
+let savedAt = 0;
+let activityAt = 0;
+const generatorPanel = element('generator-panel');
+const preview = element<HTMLOutputElement>('preview');
+const useGenerated = element<HTMLButtonElement>('generator-use');
+const revealDraft = element<HTMLButtonElement>('reveal-draft');
+const lengthInput = element<HTMLInputElement>('length');
+function closeGenerator(): void {
+    preview.value = '';
+    useGenerated.disabled = true;
+    generatorPanel.hidden = true;
+}
+function maskDraft(): void {
+    const input = inputs.get('Password')!;
+    input.type = 'password';
+    revealDraft.setAttribute('aria-label', 'Reveal password draft');
+    revealDraft.title = 'Reveal password draft';
+}
 for (const field of labels) {
+    const row = document.createElement('div');
+    row.className = 'field';
     const label = document.createElement('label');
-    label.textContent = field === 'Otp' ? 'TOTP Base32 / otpauth URI' : field;
+    label.className = 'field-label';
+    label.textContent = ({ Title: 'Title', UserName: 'Username', Password: 'Password', Url: 'Website', Notes: 'Notes', Otp: 'TOTP Base32 / otpauth URI' })[field];
     const input = document.createElement('input');
+    input.id = 'field-' + field;
+    label.htmlFor = input.id;
     input.type = field === 'Password' || field === 'Otp' ? 'password' : 'text';
     input.autocomplete = 'off';
     input.maxLength = 65536;
-    input.addEventListener('input', () => touched.add(field));
+    input.addEventListener('input', () => {
+        touched.add(field);
+        if (field === 'Password') revealDraft.disabled = !input.value;
+    });
     input.addEventListener('copy', e => { if (input.type === 'password') e.preventDefault(); });
     input.addEventListener('cut', e => { if (input.type === 'password') e.preventDefault(); });
-    label.append(input);
-    element('fields').append(label, document.createElement('p'));
+    const controls = document.createElement('div');
+    controls.className = 'field-controls';
+    controls.append(input);
+    if (field === 'Password') controls.append(element('copy-password'), revealDraft);
+    if (field === 'UserName') controls.append(element('copy-username'));
+    row.append(label, controls);
+    element('fields').append(row);
     inputs.set(field, input);
 }
 function clearCode(): void {
@@ -63,6 +96,12 @@ function clearEditor(): void {
     touched.clear();
     target = null;
     editor.hidden = true;
+    element('empty-detail').hidden = false;
+    closeGenerator();
+    maskDraft();
+    revealDraft.disabled = true;
+    element('editor-title').textContent = 'Entry';
+    element('detail-avatar').textContent = '';
     clearCode();
 }
 function allowDraftDiscard(): boolean {
@@ -91,37 +130,113 @@ function report(error: unknown): void {
     };
     message.textContent = typeof error === 'string' && Object.hasOwn(messages, error) ? messages[error] : 'Operation failed.';
 }
-function renderGroup(group: GroupSummary): HTMLElement {
-    const section = document.createElement('details');
-    section.open = true;
-    const summary = document.createElement('summary');
-    summary.textContent = group.name;
-    section.append(summary);
-    const add = document.createElement('button');
-    add.type = 'button';
-    add.textContent = 'New entry';
-    add.addEventListener('click', () => void openEditor(group.id, true));
-    section.append(add);
-    for (const entry of group.entries) {
-        if (matches && !matches.has(entry.id.join(','))) continue;
-        const row = document.createElement('p');
+function sameId(a: Id | null, b: Id | null): boolean {
+    return a !== null && b !== null && a.join(',') === b.join(',');
+}
+function initial(title: string): string {
+    return Array.from(title.trim())[0]?.toUpperCase() || '?';
+}
+function allGroups(group: GroupSummary): GroupSummary[] {
+    return [group, ...group.groups.flatMap(allGroups)];
+}
+function renderLists(root: GroupSummary): void {
+    const groups = element('groups');
+    const focused = document.activeElement as HTMLElement | null;
+    const focusKey = focused?.dataset.rowKey;
+    groups.replaceChildren();
+    tree.replaceChildren();
+    const flat = allGroups(root);
+    if (selectedGroup && !flat.some(group => sameId(group.id, selectedGroup))) selectedGroup = null;
+    const searchActive = matches !== null;
+    const total = flat.reduce((sum, group) => sum + group.entries.length, 0);
+    const groupButton = (group: GroupSummary | null, depth: number) => {
         const button = document.createElement('button');
         button.type = 'button';
-        button.textContent = entry.title;
-        button.addEventListener('click', () => void openEditor(entry.id, false));
-        row.append(button);
-        section.append(row);
+        button.className = 'group-row';
+        button.dataset.rowKey = group ? 'group-' + group.id.join(',') : 'all';
+        button.setAttribute('aria-pressed', String(group ? sameId(selectedGroup, group.id) : selectedGroup === null));
+        const name = document.createElement('span');
+        name.className = 'group-name';
+        name.textContent = '  '.repeat(depth) + (group?.name ?? 'All entries');
+        const count = document.createElement('span');
+        count.className = 'count';
+        count.textContent = String(group?.entries.length ?? total);
+        button.append(name, count);
+        button.addEventListener('click', () => {
+            if (busy || !allowDraftDiscard()) return;
+            clearEditor();
+            selectedGroup = group?.id ?? null;
+            search.value = '';
+            matches = null;
+            render();
+        });
+        groups.append(button);
+    };
+    groupButton(null, 0);
+    const walk = (group: GroupSummary, depth: number): void => {
+        groupButton(group, depth);
+        for (const child of group.groups) walk(child, depth + 1);
+    };
+    walk(root, 0);
+    let count = 0;
+    let groupCount = 0;
+    for (const group of flat) {
+        if (!searchActive && selectedGroup && !sameId(group.id, selectedGroup)) continue;
+        const entries = group.entries.filter(entry => !matches || matches.has(entry.id.join(',')));
+        if (entries.length) groupCount++;
+        for (const entry of entries) {
+            count++;
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'entry-row';
+            button.dataset.rowKey = 'entry-' + entry.id.join(',');
+            button.setAttribute('aria-pressed', String(!!target && !target.create && sameId(target.id, entry.id)));
+            const avatar = document.createElement('span');
+            avatar.className = 'avatar';
+            avatar.setAttribute('aria-hidden', 'true');
+            avatar.textContent = initial(entry.title);
+            const content = document.createElement('span');
+            content.className = 'entry-text';
+            const title = document.createElement('span');
+            title.className = 'entry-title';
+            title.textContent = entry.title;
+            const subtitle = document.createElement('span');
+            subtitle.className = 'entry-subtitle';
+            subtitle.textContent = group.name;
+            content.append(title, subtitle);
+            button.append(avatar, content);
+            button.addEventListener('click', () => void openEditor(entry.id, false));
+            tree.append(button);
+        }
     }
-    for (const child of group.groups) section.append(renderGroup(child));
-    return section;
+    element('result-count').textContent = searchActive ? count + ' results in ' + groupCount + ' groups' : count + ' entries';
+    if (!count) {
+        const empty = document.createElement('p');
+        empty.className = 'result-count';
+        empty.textContent = searchActive ? 'No matching entries.' : 'No entries in this group.';
+        tree.append(empty);
+    }
+    if (focusKey) Array.from(document.querySelectorAll<HTMLElement>('[data-row-key]')).find(row => row.dataset.rowKey === focusKey)?.focus();
+}
+function renderFooter(): void {
+    const opened = viewState.root !== null;
+    element('status-dot').classList.toggle('open', opened);
+    element('dirty').textContent = viewState.discard_required ? 'Locked — unsaved changes retained' : viewState.dirty ? 'Unsaved vault changes' : opened ? 'Vault open' : 'Locked';
+    element('save-time').textContent = opened && savedAt ? 'Saved ' + Math.floor((Date.now() - savedAt) / 1000) + ' s ago' : '';
+    element('lock-time').textContent = opened && activityAt ? 'Lock in ~' + Math.max(0, Math.ceil((300000 - (Date.now() - activityAt)) / 1000)) + ' s' : '';
 }
 function render(): void {
     const opened = viewState.root !== null;
     const pending = viewState.discard_required;
     form.hidden = opened || pending;
+    element('locked-view').hidden = opened;
+    element('pending').hidden = !pending;
+    search.disabled = !opened;
+    element<HTMLButtonElement>('search-button').disabled = !opened;
+    element<HTMLButtonElement>('new-entry').disabled = !opened || busy;
     workspace.hidden = !opened;
     vault.disabled = busy || opened || pending;
-    key.disabled = busy || opened || pending;
+    key.disabled = busy || opened || pending || !viewState.vault_selected;
     clearKey.disabled = busy || opened || pending || !viewState.key_selected;
     unlock.disabled = busy || opened || pending || !viewState.vault_selected || (!usePassword.checked && !viewState.key_selected);
     lock.disabled = busy || (!opened && !pending);
@@ -130,15 +245,22 @@ function render(): void {
     save.disabled = busy || !viewState.dirty;
     vault.textContent = viewState.vault_selected ? 'Change vault' : 'Select vault';
     key.textContent = viewState.key_selected ? 'Change key file' : 'Select key file';
-    element('dirty').textContent = viewState.dirty ? 'Unsaved vault changes' : '';
-    tree.replaceChildren();
     if (!opened) {
         clearEditor();
         search.value = '';
         matches = null;
+        selectedGroup = null;
+        savedAt = 0;
+        activityAt = 0;
+        window.clearTimeout(searchTimer);
+        element('groups').replaceChildren();
+        element('result-count').textContent = '';
+        tree.replaceChildren();
+    } else {
+        if (!activityAt) activityAt = Date.now();
+        renderLists(viewState.root!);
     }
-    if (pending) tree.textContent = 'Unsaved changes retained. Save or confirm discard using Lock vault.';
-    if (viewState.root) tree.append(renderGroup(viewState.root));
+    renderFooter();
 }
 async function loadStatus(): Promise<void> {
     viewState = await invoke<Status>('vault_status');
@@ -158,7 +280,10 @@ async function run(job: () => Promise<void>): Promise<void> {
     }
 }
 async function action(command: string, args?: Record<string, unknown>): Promise<void> {
-    await run(async () => { viewState = await invoke<Status>(command, args); });
+    await run(async () => {
+        viewState = await invoke<Status>(command, args);
+        if (command === 'save_vault' && !viewState.dirty) savedAt = Date.now();
+    });
 }
 async function openEditor(id: Id, create: boolean): Promise<void> {
     if (busy || !viewState.root || !allowDraftDiscard()) return;
@@ -173,21 +298,35 @@ async function openEditor(id: Id, create: boolean): Promise<void> {
             input.value = data?.value ?? '';
             input.placeholder = data?.protected ? 'Leave unchanged unless editing' : '';
         }
-        element('editor-title').textContent = create ? 'New entry' : 'Edit entry';
+        const title = create ? 'New entry' : inputs.get('Title')!.value || 'Entry';
+        element('editor-title').textContent = title;
+        element('detail-avatar').textContent = initial(title);
+        element('empty-detail').hidden = true;
         for (const id of ['delete', 'copy-password', 'copy-username', 'totp', 'copy-totp']) element(id).hidden = create;
         editor.hidden = false;
+        inputs.get('Title')!.focus();
     });
 }
 async function applySearch(): Promise<void> {
     if (!viewState.root) return;
-    matches = search.value ? new Set((await invoke<Id[]>('search_entries', { query: search.value })).map(id => id.join(','))) : null;
+    const query = search.value;
+    matches = query ? new Set((await invoke<Id[]>('search_entries', { query })).map(id => id.join(','))) : null;
 }
-element('search-button').addEventListener('click', () => void run(applySearch));
-search.addEventListener('keydown', event => {
-    if (event.key === 'Enter') {
-        event.preventDefault();
+function queueSearch(): void {
+    window.clearTimeout(searchTimer);
+    searchTimer = window.setTimeout(() => {
+        if (!viewState.root) return;
+        if (busy) { queueSearch(); return; }
         void run(applySearch);
-    }
+    }, 180);
+}
+search.addEventListener('input', queueSearch);
+element('search-button').addEventListener('click', queueSearch);
+search.addEventListener('keydown', event => {
+    if (event.key === 'Enter') { event.preventDefault(); queueSearch(); }
+});
+element('new-entry').addEventListener('click', () => {
+    if (viewState.root) void openEditor(selectedGroup ?? viewState.root.id, true);
 });
 editor.addEventListener('submit', event => {
     event.preventDefault();
@@ -202,7 +341,9 @@ editor.addEventListener('submit', event => {
         await applySearch();
     });
 });
-element('cancel').addEventListener('click', () => { if (!busy && allowDraftDiscard()) clearEditor(); });
+element('cancel').addEventListener('click', () => {
+    if (!busy && allowDraftDiscard()) { clearEditor(); render(); element('new-entry').focus(); }
+});
 element('delete').addEventListener('click', () => {
     if (!target || target.create || busy || !window.confirm('Delete this entry?') || !allowDraftDiscard()) return;
     const id = target.id;
@@ -212,12 +353,56 @@ element('delete').addEventListener('click', () => {
         await applySearch();
     });
 });
-element('generate').addEventListener('click', () => {
+element('generator-open').addEventListener('click', () => {
     if (!target || busy) return;
+    generatorPanel.hidden = false;
+    element('generate').focus();
+});
+element('generator-close').addEventListener('click', () => {
+    closeGenerator();
+    element('generator-open').focus();
+});
+lengthInput.addEventListener('input', () => {
+    element('length-value').textContent = lengthInput.value;
+    preview.value = '';
+    useGenerated.disabled = true;
+});
+element('generate').addEventListener('click', () => {
+    if (!target || busy || generatorPanel.hidden) return;
     void run(async () => {
-        inputs.get('Password')!.value = await invoke<string>('generate_password', { length: element<HTMLInputElement>('length').valueAsNumber });
-        touched.add('Password');
+        const length = lengthInput.valueAsNumber;
+        const generated = await invoke<string>('generate_password', { length });
+        if (!generatorPanel.hidden && length === lengthInput.valueAsNumber) {
+            preview.value = generated;
+            useGenerated.disabled = false;
+        }
     });
+});
+useGenerated.addEventListener('click', () => {
+    if (!target || busy || !preview.value) return;
+    inputs.get('Password')!.value = preview.value;
+    touched.add('Password');
+    revealDraft.disabled = false;
+    maskDraft();
+    closeGenerator();
+    inputs.get('Password')!.focus();
+});
+revealDraft.addEventListener('click', () => {
+    const input = inputs.get('Password')!;
+    if (!target || busy || !touched.has('Password') || !input.value) return;
+    if (input.type === 'text') maskDraft();
+    else {
+        input.type = 'text';
+        revealDraft.setAttribute('aria-label', 'Hide password draft');
+        revealDraft.title = 'Hide password draft';
+    }
+});
+document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !generatorPanel.hidden) {
+        event.preventDefault();
+        closeGenerator();
+        element('generator-open').focus();
+    }
 });
 for (const [id, field] of [['copy-password', 'Password'], ['copy-username', 'UserName'], ['copy-totp', 'Otp']]) {
     element(id).addEventListener('click', () => {
@@ -279,6 +464,7 @@ async function refresh(): Promise<void> {
         changed = (next.root === null) !== (viewState.root === null) || next.discard_required !== viewState.discard_required
             || next.dirty !== viewState.dirty || next.vault_selected !== viewState.vault_selected || next.key_selected !== viewState.key_selected;
         viewState = next;
+        if (active && next.root) activityAt = Date.now();
     } catch (error) {
         viewState = { ...viewState, root: null };
         changed = true;
@@ -286,6 +472,7 @@ async function refresh(): Promise<void> {
     } finally {
         busy = false;
         if (changed) render();
+        else renderFooter();
     }
 }
 window.setInterval(() => void refresh(), 1000);

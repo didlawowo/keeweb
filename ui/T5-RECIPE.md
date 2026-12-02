@@ -55,3 +55,49 @@ Missing generated fixture prints an explicit SKIP; generate it before running.
 `cargo test -p keeweb-desktop --test save --locked` uses the T16 synthetic
 fixture generator and checks ordered CRUD, protection, history, second save,
 renewed lease, XML loss, missing field and dirty idle save.
+
+## T14 — UX v1 (#37)
+
+Dispatch: keeweb-rust-20261130/T14. Reference: issue #37, comment
+7338289835 and KeeWeb 1.18.7 (e6df2162). Original layout patterns were
+consulted; new CSS is standalone, no legacy JS or templates imported.
+English labels follow the existing UI. On a disposable synthetic vault:
+
+1. At 1280 × 800, capture the locked screen before/after in both system
+   themes. Select the KDBX and optional key file, verify wrong credentials
+   remain redacted, unlock using the keyboard. No real vault or secrets.
+2. Capture the opened vault before/after: 46 px toolbar, 180 px groups,
+   290 px entries, fluid detail, 26 px status bar; initial avatars and
+   group counts. Select a group, create via + (root when All entries is
+   selected), edit, cancel, delete with confirmation, apply and save.
+3. Search from the permanent toolbar, including title/username/URL; confirm
+   filtering across groups, results/group counts, clear and no-results
+   states. Keyboard Tab, Enter, Escape in generator and visible focus.
+4. Capture generator before/after: 300 px panel, slider 12–128, preview,
+   four fixed character classes and explicit Use this password. Generate,
+   change length (old preview discarded), use, apply, save, reopen.
+5. Existing protected fields never load into the UI; only a newly typed or
+   generated password draft can be revealed. Native copy buttons copy
+   persisted/in-memory applied values, not drafts; check TOTP and TTL as
+   above. Verify generator preview, revealed draft, search, entry list and
+   detail disappear on lock/idle, including dirty frozen sessions.
+6. Switch OS light/dark without restarting; check contrast, focus,
+   truncation and horizontal scrolling when the window is too narrow for
+   all fixed-width columns. No external network request.
+
+Contract deviations: T5 exposes only entry title and group, not username
+in the list projection; subtitle is group name. The generator command
+only accepts length; character-class controls are disabled and describe
+the fixed alphabet, not fake options. Protected existing values cannot
+be revealed; reveal applies only to a draft. The status has no native
+remaining-time or saved timestamp: the footer displays an approximate
+five-minute idle countdown from acknowledged UI activity and elapsed
+time since a successful save in the current open session only. OS title
+bar unchanged. Labels remain English. Narrow windows scroll instead
+of shrinking the contracted column widths. These are UI-only decisions;
+no new IPC commands or CSP changes.
+
+Local native execution and screenshots are not verified; organizer
+runs the above macOS recipe on synthetic data after merge. The existing
+Rust CI is unchanged. Check the TypeScript source and generated JS with
+the regeneration command above; use node --check web/main.js from ui/.
