@@ -29,11 +29,13 @@ mod unix {
 
     pub struct Server {
         stop: Arc<AtomicBool>,
+        path: Arc<SocketPath>,
     }
 
     impl Server {
         pub fn stop(&self) {
             self.stop.store(true, Ordering::Release);
+            self.path.remove();
         }
     }
 
@@ -65,11 +67,28 @@ mod unix {
         Ok(())
     }
 
-    struct SocketPath(PathBuf);
+    struct SocketPath {
+        path: PathBuf,
+        device: u64,
+        inode: u64,
+    }
+
+    impl SocketPath {
+        fn remove(&self) {
+            // Do not unlink a replacement endpoint belonging to a later process.
+            if fs::symlink_metadata(&self.path).is_ok_and(|metadata| {
+                metadata.file_type().is_socket()
+                    && metadata.dev() == self.device
+                    && metadata.ino() == self.inode
+            }) {
+                let _ = fs::remove_file(&self.path);
+            }
+        }
+    }
 
     impl Drop for SocketPath {
         fn drop(&mut self) {
-            let _ = fs::remove_file(&self.0);
+            self.remove();
         }
     }
 
@@ -121,21 +140,26 @@ mod unix {
         private_directory(parent, uid)?;
         // Never unlink an existing endpoint: it may belong to a live instance.
         let listener = UnixListener::bind(&path)?;
-        let cleanup = SocketPath(path);
-        fs::set_permissions(&cleanup.0, fs::Permissions::from_mode(0o600))?;
-        let metadata = fs::symlink_metadata(&cleanup.0)?;
+        let metadata = fs::symlink_metadata(&path)?;
         if !metadata.file_type().is_socket() || metadata.uid() != uid {
             return Err(std::io::ErrorKind::PermissionDenied.into());
         }
+        let path = Arc::new(SocketPath {
+            path,
+            device: metadata.dev(),
+            inode: metadata.ino(),
+        });
+        fs::set_permissions(&path.path, fs::Permissions::from_mode(0o600))?;
         listener.set_nonblocking(true)?;
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
+        let cleanup = Arc::clone(&path);
         let _ = std::thread::Builder::new()
             .name("keeweb-ipc".into())
             .spawn(move || {
-                let _cleanup = cleanup;
                 let _guard = runtime.enter();
                 let mut rate = Rate::new();
+                let pending_dialog = Arc::new(AtomicBool::new(false));
                 while !flag.load(Ordering::Acquire) {
                     match listener.accept() {
                         Ok((stream, _)) => {
@@ -146,8 +170,10 @@ mod unix {
                                     &configured,
                                     local::token,
                                     |op, until| {
-                                        if rate.accept(Instant::now()) {
-                                            dispatch(&app, op, until)
+                                        if flag.load(Ordering::Acquire) {
+                                            Err(ErrorCode::AppDown)
+                                        } else if rate.accept(Instant::now()) {
+                                            dispatch(&app, op, until, &pending_dialog)
                                         } else {
                                             Err(ErrorCode::RateLimited)
                                         }
@@ -161,8 +187,9 @@ mod unix {
                         Err(_) => break,
                     }
                 }
+                cleanup.remove();
             })?;
-        Ok(Server { stop })
+        Ok(Server { stop, path })
     }
 
     fn authenticate(
@@ -333,7 +360,11 @@ mod unix {
         app: &AppHandle,
         op: &Operation,
         until: Instant,
+        pending_dialog: &Arc<AtomicBool>,
     ) -> Result<ResponsePayload, ErrorCode> {
+        if Instant::now() >= until {
+            return Err(ErrorCode::Timeout);
+        }
         let session = app.state::<Mutex<Session>>();
         if let Operation::Reveal { origin, entry_id } = op {
             // The snapshot is desktop-only and zeroizing. Compare it again
@@ -354,6 +385,13 @@ mod unix {
             // Never hold the session mutex while waiting for the GUI.
             let (sender, receiver) = std::sync::mpsc::sync_channel(1);
             let origin_label = self::origin(origin, true).ok_or(ErrorCode::Invalid)?;
+            if pending_dialog
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
+            {
+                return Err(ErrorCode::RateLimited);
+            }
+            let pending = Arc::clone(pending_dialog);
             app.dialog()
                 .message(format!(
                     "Allow KeeWeb to reveal credentials for {origin_label} (account: {})?",
@@ -362,6 +400,7 @@ mod unix {
                 .title("KeeWeb")
                 .buttons(MessageDialogButtons::OkCancel)
                 .show(move |allowed| {
+                    pending.store(false, Ordering::Release);
                     let _ = sender.send(allowed);
                 });
             let allowed = receiver
@@ -509,6 +548,17 @@ mod unix {
                 transport::read_frame(&mut client, FrameKind::Ipc).unwrap(),
                 None
             );
+        }
+
+        #[test]
+        fn socket_pair_has_same_os_uid() {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_io()
+                .build()
+                .unwrap();
+            let _guard = runtime.enter();
+            let (left, right) = UnixStream::pair().unwrap();
+            assert_eq!(peer_uid(left).unwrap().1, peer_uid(right).unwrap().1);
         }
 
         #[test]

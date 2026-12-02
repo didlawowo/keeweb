@@ -134,7 +134,10 @@ fn relay(_origin: &str, _request: &Request) -> Result<ResponsePayload, ErrorCode
 }
 
 fn main() -> ExitCode {
-    let origin = std::env::args().nth(1).unwrap_or_default();
+    let origin = std::env::args_os()
+        .nth(1)
+        .and_then(|value| value.into_string().ok())
+        .unwrap_or_default();
     let allowed = std::env::var("KEEWEB_ALLOWED_ORIGIN").unwrap_or_default();
     let verified = transport::allowed_origin(&origin, &allowed);
     match serve(
