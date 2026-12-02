@@ -4,7 +4,10 @@
 //! the read-only domain projection. The authenticated XML is also compared
 //! before staging so unsupported XML cannot be silently discarded.
 
+mod patch;
 mod xml_guard;
+
+pub use patch::{PatchOp, VaultPatch};
 
 use std::{
     fs::{self, OpenOptions},
@@ -92,11 +95,44 @@ pub trait VaultWriter {
         destination: &Path,
         limits: &ReadLimits,
     ) -> Result<Candidate, WriteError>;
+
+    /// Apply ordered operations atomically in memory, then stage a verified KDBX 4.1.
+    /// A failed operation or verification never creates a staging file.
+    fn prepare_patch(
+        &self,
+        source: &[u8],
+        key: DatabaseKey,
+        patch: &VaultPatch,
+        destination: &Path,
+        limits: &ReadLimits,
+    ) -> Result<Candidate, WriteError>;
 }
 
 /// Refuses any original XML content that cannot be verified against the
 /// candidate, in addition to the complete model equality check.
 pub struct KeepassWriter;
+
+impl KeepassWriter {
+    /// Construct an empty patch. This also permits callers to use the patch
+    /// builder without naming the type through the private writer module.
+    ///
+    /// ```
+    /// use vault_core::KeepassWriter;
+    ///
+    /// let mut patch = KeepassWriter::new_patch();
+    /// patch.update_field([1; 16], "Title".into(), "Example".into());
+    /// patch.delete_entry([2; 16]);
+    /// ```
+    pub fn new_patch() -> VaultPatch {
+        VaultPatch::default()
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Changes<'a> {
+    Field(Option<&'a FieldEdit<'a>>),
+    Patch(&'a VaultPatch),
+}
 
 impl VaultWriter for KeepassWriter {
     fn prepare(
@@ -107,23 +143,45 @@ impl VaultWriter for KeepassWriter {
         destination: &Path,
         limits: &ReadLimits,
     ) -> Result<Candidate, WriteError> {
-        let header = inspect_header(source, limits).map_err(WriteError::Read)?;
-        if header.version == Version::Kdbx31 {
-            return Err(WriteError::UnsupportedVersion);
-        }
-        // Reuse T2's input framing and model bounds before parsing the full
-        // representation. T2's upstream decompression limitation still applies.
-        let original = read(source, key.clone(), limits).map_err(WriteError::Read)?;
-        if lossy_protected_group(&original.root) {
-            return Err(WriteError::XmlLoss(
-                "Entry/String/Value (ambiguous protected UTF-8)".into(),
-            ));
-        }
-        drop(original);
-        let bytes = catch_unwind(AssertUnwindSafe(|| encode(source, key, edit, limits)))
-            .map_err(|_| WriteError::Encoding)??;
-        Candidate::stage(destination, &bytes)
+        prepare_changes(source, key, Changes::Field(edit), destination, limits)
     }
+
+    fn prepare_patch(
+        &self,
+        source: &[u8],
+        key: DatabaseKey,
+        patch: &VaultPatch,
+        destination: &Path,
+        limits: &ReadLimits,
+    ) -> Result<Candidate, WriteError> {
+        patch::check_limits(patch, limits)?;
+        prepare_changes(source, key, Changes::Patch(patch), destination, limits)
+    }
+}
+
+fn prepare_changes(
+    source: &[u8],
+    key: DatabaseKey,
+    changes: Changes<'_>,
+    destination: &Path,
+    limits: &ReadLimits,
+) -> Result<Candidate, WriteError> {
+    let header = inspect_header(source, limits).map_err(WriteError::Read)?;
+    if header.version == Version::Kdbx31 {
+        return Err(WriteError::UnsupportedVersion);
+    }
+    // Reuse T2's input framing and model bounds before parsing the full
+    // representation. T2's upstream decompression limitation still applies.
+    let original = read(source, key.clone(), limits).map_err(WriteError::Read)?;
+    if lossy_protected_group(&original.root) {
+        return Err(WriteError::XmlLoss(
+            "Entry/String/Value (ambiguous protected UTF-8)".into(),
+        ));
+    }
+    drop(original);
+    let bytes = catch_unwind(AssertUnwindSafe(|| encode(source, key, changes, limits)))
+        .map_err(|_| WriteError::Encoding)??;
+    Candidate::stage(destination, &bytes)
 }
 
 fn lossy_protected_entry(entry: &crate::Entry) -> bool {
@@ -139,36 +197,67 @@ fn lossy_protected_group(group: &crate::Group) -> bool {
         || group.groups.iter().any(lossy_protected_group)
 }
 
+fn update_field(
+    db: &mut Database,
+    edit: &FieldEdit<'_>,
+    limits: &ReadLimits,
+) -> Result<(), WriteError> {
+    if edit.value.len() > limits.max_model_bytes {
+        return Err(WriteError::Read(ReadError::ResourceLimit));
+    }
+    let id = db
+        .iter_all_entries()
+        .find(|entry| entry.id().uuid().as_bytes() == &edit.entry)
+        .map(|entry| entry.id())
+        .ok_or(WriteError::MissingField)?;
+    let mut entry = db.entry_mut(id).ok_or(WriteError::MissingField)?;
+    let protected = entry
+        .fields
+        .get(edit.name)
+        .ok_or(WriteError::MissingField)?
+        .is_protected();
+    if protected {
+        entry.set_protected(edit.name, edit.value);
+    } else {
+        entry.set_unprotected(edit.name, edit.value);
+    }
+    Ok(())
+}
+
 fn encode(
     source: &[u8],
     key: DatabaseKey,
-    edit: Option<&FieldEdit<'_>>,
+    changes: Changes<'_>,
     limits: &ReadLimits,
 ) -> Result<Vec<u8>, WriteError> {
     let mut db = Database::parse(source, key.clone()).map_err(|_| WriteError::Encoding)?;
     db.upgrade().map_err(|_| WriteError::UnsupportedVersion)?;
 
-    if let Some(edit) = edit {
-        if edit.value.len() > limits.max_model_bytes {
-            return Err(WriteError::Read(ReadError::ResourceLimit));
+    let guard = match changes {
+        Changes::Field(edit) => {
+            if let Some(edit) = edit {
+                update_field(&mut db, edit, limits)?;
+            }
+            None
         }
-        let id = db
-            .iter_all_entries()
-            .find(|entry| entry.id().uuid().as_bytes() == &edit.entry)
-            .map(|entry| entry.id())
-            .ok_or(WriteError::MissingField)?;
-        let mut entry = db.entry_mut(id).ok_or(WriteError::MissingField)?;
-        let protected = entry
-            .fields
-            .get(edit.name)
-            .ok_or(WriteError::MissingField)?
-            .is_protected();
-        if protected {
-            entry.set_protected(edit.name, edit.value);
-        } else {
-            entry.set_unprotected(edit.name, edit.value);
+        Changes::Patch(patch) => {
+            // Obtain the serializer's pre-edit defaults independently of the
+            // candidate. The original XML remains a second source of truth.
+            let mut original_source = source;
+            let original_xml = Database::get_xml(&mut original_source, key.clone())
+                .map_err(|_| WriteError::Verification)?;
+            let mut baseline = Vec::new();
+            db.save(&mut baseline, key.clone())
+                .map_err(|_| WriteError::Encoding)?;
+            inspect_header(&baseline, limits).map_err(WriteError::Read)?;
+            let baseline_xml = Database::get_xml(&mut baseline.as_slice(), key.clone())
+                .map_err(|_| WriteError::Verification)?;
+            let mut guard =
+                xml_guard::PatchGuard::new(&original_xml, &baseline_xml, limits.max_model_bytes)?;
+            patch::apply(&mut db, patch, &mut guard, limits)?;
+            Some(guard)
         }
-    }
+    };
 
     let mut bytes = Vec::new();
     db.save(&mut bytes, key.clone())
@@ -178,12 +267,19 @@ fn encode(
         return Err(WriteError::Verification);
     }
     read(&bytes, key.clone(), limits).map_err(WriteError::Read)?;
-    let mut original_source = source;
-    let original_xml = Database::get_xml(&mut original_source, key.clone())
-        .map_err(|_| WriteError::Verification)?;
     let candidate_xml = Database::get_xml(&mut bytes.as_slice(), key.clone())
         .map_err(|_| WriteError::Verification)?;
-    xml_guard::verify(&original_xml, &candidate_xml, edit, limits.max_model_bytes)?;
+    match changes {
+        Changes::Field(edit) => {
+            let mut original_source = source;
+            let original_xml = Database::get_xml(&mut original_source, key.clone())
+                .map_err(|_| WriteError::Verification)?;
+            xml_guard::verify(&original_xml, &candidate_xml, edit, limits.max_model_bytes)?;
+        }
+        Changes::Patch(_) => guard
+            .ok_or(WriteError::Verification)?
+            .verify(&candidate_xml, limits.max_model_bytes)?,
+    }
     let reopened = Database::parse(&bytes, key).map_err(|_| WriteError::Verification)?;
     // No assert_eq!: the upstream Debug representation may include values.
     if db != reopened {

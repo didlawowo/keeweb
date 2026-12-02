@@ -35,7 +35,21 @@ function wrap(xml) {
     return Buffer.concat([header, sha('sha256', header), mac(blockKey(0xffffffffffffffffn), header), block(0, encrypted), block(1, Buffer.alloc(0))]);
 }
 const base = '<KeePassFile><Meta/><Root><Group><UUID>AAAAAAAAAAAAAAAAAAAAAQ==</UUID><Name>Synthetic group</Name><Entry><UUID>AAAAAAAAAAAAAAAAAAAAAg==</UUID><String><Key>Title</Key><Value>Synthetic title</Value></String><String><Key>VendorField</Key><Value>synthetic &amp; custom</Value></String><CustomData><Item><Key>VendorData</Key><Value>synthetic metadata</Value></Item></CustomData></Entry></Group></Root></KeePassFile>';
+// The inner stream is shared by protected fields in document order.
+// OpenSSL's ChaCha20 IV contains the little-endian counter followed by the
+// 96-bit nonce. The fixed key is the same synthetic key in the inner header.
+const innerHash = sha('sha512', Buffer.alloc(64, 0x44));
+const stream = crypto.createCipheriv('chacha20', innerHash.subarray(0, 32),
+    Buffer.concat([Buffer.alloc(4), innerHash.subarray(32, 44)]));
+const protect = value => stream.update(Buffer.from(value)).toString('base64');
+const current = protect('current-fake-password');
+const historical = protect('old-fake-password');
+const patchXml = base
+    .replace('<CustomData>', '<String><Key>Password</Key><Value Protected="True">' + current + '</Value></String><CustomData>')
+    .replace('</Entry>', '<History><Entry><UUID>AAAAAAAAAAAAAAAAAAAAAg==</UUID><String><Key>Title</Key><Value>Historical title</Value></String><String><Key>Password</Key><Value Protected="True">' + historical + '</Value></String></Entry></History></Entry><Entry><UUID>AAAAAAAAAAAAAAAAAAAAAw==</UUID><String><Key>Title</Key><Value>Sibling</Value></String></Entry>');
 const cases = {
+    patch: patchXml,
+    patch_unknown: patchXml.replace('</CustomData>', '<Item><Key>Other</Key><Value>synthetic</Value><VendorExtra/></Item></CustomData>'),
     representable: base,
     unknown_element: base.replace('</Entry>', '<VendorExtension>synthetic extra</VendorExtension></Entry>'),
     unknown_attribute: base.replace('<Value>Synthetic title', '<Value VendorFlag="synthetic">Synthetic title'),

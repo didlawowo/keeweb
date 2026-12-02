@@ -4,10 +4,11 @@
 
 use std::collections::BTreeMap;
 
-use super::{FieldEdit, WriteError};
+use super::{FieldEdit, PatchOp, WriteError};
 
 type Result<T> = std::result::Result<T, WriteError>;
 
+#[derive(Clone)]
 struct Node {
     name: String,
     attrs: BTreeMap<String, String>,
@@ -227,11 +228,11 @@ fn children(node: &Node) -> Result<Children<'_>> {
     Ok(result)
 }
 
-// Base64 encoding of a 16-byte UUID, not cryptographic code.
-fn uuid_text(id: &[u8; 16]) -> String {
+// Base64 encoding of UUIDs and timestamps, not cryptographic code.
+fn base64_text(bytes: &[u8]) -> String {
     let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
-    for part in id.chunks(3) {
+    for part in bytes.chunks(3) {
         let a = usize::from(part[0]);
         let b = usize::from(part.get(1).copied().unwrap_or(0));
         let c = usize::from(part.get(2).copied().unwrap_or(0));
@@ -249,6 +250,10 @@ fn uuid_text(id: &[u8; 16]) -> String {
         });
     }
     out
+}
+
+fn uuid_text(id: &[u8; 16]) -> String {
+    base64_text(id)
 }
 
 fn protected_flag(node: &Node) -> Result<bool> {
@@ -274,6 +279,7 @@ fn group_order(node: &Node) -> impl Iterator<Item = &str> {
 struct Context<'a> {
     edit: Option<&'a FieldEdit<'a>>,
     uuid: Option<String>,
+    strict: bool,
 }
 
 fn compare(
@@ -335,6 +341,13 @@ fn compare(
 
     let source_children = children(source)?;
     let candidate_children = children(candidate)?;
+    if context.strict {
+        for key in candidate_children.keys() {
+            if !source_children.contains_key(key) {
+                return Err(loss(&format!("{path}/{}", key.0)));
+            }
+        }
+    }
     for (key, items) in source_children {
         let child_path = format!("{path}/{}", key.0);
         let others = candidate_children
@@ -379,8 +392,222 @@ pub(super) fn verify(
     let context = Context {
         edit,
         uuid: edit.map(|e| uuid_text(&e.entry)),
+        strict: false,
     };
     compare(&source, &candidate, "/KeePassFile", &context, false, false)
+}
+
+// The baseline is the serializer's pre-patch XML, not the candidate. Keep
+// both trees: applying the operations to the authenticated source ensures
+// that even unknown source content survives unless explicitly deleted.
+pub(super) struct PatchGuard {
+    source: Node,
+    expected: Node,
+}
+
+fn context(strict: bool) -> Context<'static> {
+    Context {
+        edit: None,
+        uuid: None,
+        strict,
+    }
+}
+
+impl PatchGuard {
+    pub(super) fn new(source: &[u8], baseline: &[u8], max_bytes: usize) -> Result<Self> {
+        let source = parse(source, max_bytes)?;
+        let expected = parse(baseline, max_bytes)?;
+        // Validate duplicate map keys and protected stream ordering before
+        // applying edits, including in subtrees that may later be deleted.
+        compare(
+            &source,
+            &source,
+            "/KeePassFile",
+            &context(true),
+            false,
+            false,
+        )?;
+        Ok(Self { source, expected })
+    }
+
+    pub(super) fn apply(&mut self, op: &PatchOp, times: Option<&keepass::db::Times>) -> Result<()> {
+        // The model operation has already succeeded. An absent XML target
+        // now means the source or serializer cannot preserve its structure.
+        let apply = |root: &mut Node| match apply_op(root, op, times) {
+            Err(WriteError::MissingField) => Err(loss("Root/Group/Entry (patch target XML)")),
+            result => result,
+        };
+        apply(&mut self.source)?;
+        apply(&mut self.expected)
+    }
+
+    pub(super) fn verify(self, candidate: &[u8], max_bytes: usize) -> Result<()> {
+        let candidate = parse(candidate, max_bytes)?;
+        // T3 permits defaults absent from the source. Those defaults can
+        // only come from the independent pre-patch serialization.
+        compare(
+            &self.source,
+            &self.expected,
+            "/KeePassFile",
+            &context(false),
+            false,
+            false,
+        )?;
+        // Unlike the legacy comparison, every candidate child must be
+        // accounted for by the expected tree. No wildcard for new entries.
+        compare(
+            &self.expected,
+            &candidate,
+            "/KeePassFile",
+            &context(true),
+            false,
+            false,
+        )
+    }
+}
+
+fn live_container(node: &Node) -> bool {
+    matches!(node.name.as_str(), "KeePassFile" | "Root" | "Group")
+}
+
+fn find_live<'a>(node: &'a mut Node, tag: &str, uuid: &str) -> Option<&'a mut Node> {
+    if node.name == tag && child_text(node, "UUID") == Some(uuid) {
+        return Some(node);
+    }
+    if !live_container(node) {
+        return None;
+    }
+    node.children
+        .iter_mut()
+        .filter(|child| matches!(child.name.as_str(), "Root" | "Group" | "Entry"))
+        .find_map(|child| find_live(child, tag, uuid))
+}
+
+fn remove_live(node: &mut Node, uuid: &str) -> bool {
+    if !live_container(node) {
+        return false;
+    }
+    if node.name == "Group" {
+        if let Some(index) = node
+            .children
+            .iter()
+            .position(|child| child.name == "Entry" && child_text(child, "UUID") == Some(uuid))
+        {
+            node.children.remove(index);
+            return true;
+        }
+    }
+    node.children
+        .iter_mut()
+        .filter(|child| matches!(child.name.as_str(), "Root" | "Group"))
+        .any(|child| remove_live(child, uuid))
+}
+
+fn leaf(name: &str, text: impl Into<String>) -> Node {
+    Node {
+        name: name.into(),
+        attrs: BTreeMap::new(),
+        text: text.into(),
+        children: Vec::new(),
+    }
+}
+
+fn container(name: &str, children: Vec<Node>) -> Node {
+    Node {
+        children,
+        ..leaf(name, "")
+    }
+}
+
+// KDBX 4.x timestamps are little-endian seconds since 0001-01-01.
+// Use the actual backend defaults captured at creation, not candidate data.
+fn timestamp(unix_seconds: i64) -> String {
+    base64_text(&(unix_seconds + 62_135_596_800).to_le_bytes())
+}
+
+fn entry_times(times: &keepass::db::Times) -> Node {
+    let mut children = Vec::new();
+    for (name, time) in [
+        ("CreationTime", times.creation),
+        ("LastModificationTime", times.last_modification),
+        ("LastAccessTime", times.last_access),
+        ("LocationChanged", times.location_changed),
+    ] {
+        if let Some(time) = time {
+            children.push(leaf(name, timestamp(time.and_utc().timestamp())));
+        }
+    }
+    children.push(leaf(
+        "ExpiryTime",
+        timestamp(times.expiry.and_utc().timestamp()),
+    ));
+    if let Some(expires) = times.expires {
+        children.push(leaf("Expires", if expires { "True" } else { "False" }));
+    }
+    if let Some(count) = times.usage_count {
+        children.push(leaf("UsageCount", count.to_string()));
+    }
+    container("Times", children)
+}
+
+fn new_entry(id: &[u8; 16], fields: &[(String, String, bool)], times: &keepass::db::Times) -> Node {
+    let mut children = vec![
+        leaf("UUID", uuid_text(id)),
+        entry_times(times),
+        container("History", Vec::new()),
+        leaf("QualityCheck", "True"),
+    ];
+    for (name, value, protected) in fields {
+        let mut node = leaf("Value", if *protected { "" } else { value.as_str() });
+        if *protected {
+            node.attrs.insert("Protected".into(), "True".into());
+        }
+        children.push(container("String", vec![leaf("Key", name.as_str()), node]));
+    }
+    container("Entry", children)
+}
+
+fn apply_op(root: &mut Node, op: &PatchOp, times: Option<&keepass::db::Times>) -> Result<()> {
+    match op {
+        PatchOp::UpdateField { entry, name, value } => {
+            let entry =
+                find_live(root, "Entry", &uuid_text(entry)).ok_or(WriteError::MissingField)?;
+            let mut fields = entry.children.iter_mut().filter(|child| {
+                child.name == "String" && child_text(child, "Key") == Some(name.as_str())
+            });
+            let field = fields.next().ok_or(WriteError::MissingField)?;
+            if fields.next().is_some() {
+                return Err(loss("Entry/String"));
+            }
+            let mut values = field
+                .children
+                .iter_mut()
+                .filter(|child| child.name == "Value");
+            let target = values.next().ok_or(WriteError::MissingField)?;
+            if values.next().is_some() {
+                return Err(loss("Entry/String/Value"));
+            }
+            if !protected_flag(target)? {
+                target.text.clone_from(value);
+            }
+        }
+        PatchOp::CreateEntry {
+            group,
+            entry,
+            fields,
+        } => {
+            let parent =
+                find_live(root, "Group", &uuid_text(group)).ok_or(WriteError::MissingField)?;
+            let times = times.ok_or(WriteError::Verification)?;
+            parent.children.push(new_entry(entry, fields, times));
+        }
+        PatchOp::DeleteEntry { entry } => {
+            if !remove_live(root, &uuid_text(entry)) {
+                return Err(WriteError::MissingField);
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -404,5 +631,112 @@ mod tests {
             verify(source, candidate, None, 4096),
             Err(WriteError::XmlLoss(path)) if path.contains("order")
         ));
+    }
+
+    #[test]
+    fn patch_comparison_rejects_unexpected_children_attributes_and_history() -> Result<()> {
+        let id = [1; 16];
+        let uuid = uuid_text(&id);
+        let source = format!(
+            "<KeePassFile><Root><Group><Entry><UUID>{uuid}</UUID><String><Key>Title</Key><Value>old</Value></String><History><Entry><UUID>{uuid}</UUID><String><Key>Title</Key><Value>history</Value></String></Entry></History></Entry></Group></Root></KeePassFile>"
+        );
+        let updated = source.replace("<Value>old</Value>", "<Value>new</Value>");
+        for candidate in [
+            updated.clone(),
+            updated.replace("</Entry></Group>", "<VendorExtra/></Entry></Group>"),
+            updated.replace("<Value>new", "<Value VendorFlag=\"x\">new"),
+            updated.replace("<Value>history", "<Value>changed"),
+            updated.replace("<Value>new", "<Value Protected=\"True\">new"),
+            updated.replace("</Group>", "<Entry/></Group>"),
+            updated.replace("</Root>", "<VendorExtra/></Root>"),
+        ] {
+            let mut guard = PatchGuard::new(source.as_bytes(), source.as_bytes(), 4096)?;
+            guard.apply(
+                &PatchOp::UpdateField {
+                    entry: id,
+                    name: "Title".into(),
+                    value: "new".into(),
+                },
+                None,
+            )?;
+            let result = guard.verify(candidate.as_bytes(), 4096);
+            if candidate == updated {
+                result?;
+            } else {
+                assert!(matches!(result, Err(WriteError::XmlLoss(_))));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn patch_missing_xml_target_is_loss_after_model_validation() -> Result<()> {
+        let id = [1; 16];
+        let uuid = uuid_text(&id);
+        let baseline = format!(
+            "<KeePassFile><Root><Group><Entry><UUID>{uuid}</UUID><String><Key>Title</Key><Value>old</Value></String></Entry></Group></Root></KeePassFile>"
+        );
+        let source = baseline.replace("<UUID>", "<UUID VendorFlag=\"x\">");
+        let mut guard = PatchGuard::new(source.as_bytes(), baseline.as_bytes(), 4096)?;
+        assert!(matches!(
+            guard.apply(
+                &PatchOp::UpdateField {
+                    entry: id,
+                    name: "Title".into(),
+                    value: "new".into(),
+                },
+                None,
+            ),
+            Err(WriteError::XmlLoss(_))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn patch_creation_defaults_are_not_a_wildcard() -> Result<()> {
+        let times = keepass::db::Times::new();
+        let fields = vec![("Title".into(), "new".into(), false)];
+        let expected = new_entry(&[3; 16], &fields, &times);
+        let mut candidate = expected.clone();
+        let strict = context(true);
+        compare(
+            &expected,
+            &candidate,
+            "/KeePassFile/Root/Group/Entry",
+            &strict,
+            false,
+            false,
+        )?;
+        candidate.children.push(leaf("VendorExtra", ""));
+        assert!(matches!(
+            compare(
+                &expected,
+                &candidate,
+                "/KeePassFile/Root/Group/Entry",
+                &strict,
+                false,
+                false
+            ),
+            Err(WriteError::XmlLoss(_))
+        ));
+        let mut candidate = expected.clone();
+        let times = candidate
+            .children
+            .iter_mut()
+            .find(|n| n.name == "Times")
+            .ok_or_else(syntax)?;
+        times.children.push(leaf("VendorExtra", ""));
+        assert!(matches!(
+            compare(
+                &expected,
+                &candidate,
+                "/KeePassFile/Root/Group/Entry",
+                &strict,
+                false,
+                false
+            ),
+            Err(WriteError::XmlLoss(_))
+        ));
+        Ok(())
     }
 }
