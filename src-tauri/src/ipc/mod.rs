@@ -1,0 +1,374 @@
+//! Local-only IPC. Authentication preface is separate from the v1 JSON codec.
+#[path = "../../../crates/native-messaging/src/transport.rs"]
+#[cfg(unix)]
+mod transport;
+
+#[cfg(unix)]
+mod unix {
+    use super::transport::{self, local};
+    use keeweb_desktop::{edit::FieldName, session::Session};
+    use std::fs::{self, DirBuilder};
+    use std::io::{Read, Write};
+    use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::path::{Path, PathBuf};
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    };
+    use std::time::{Duration, Instant};
+    use tauri::{AppHandle, Manager};
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+    use vault_core::EntryId;
+    use vault_protocol::{
+        decode_request, encode_response, EntrySummary, ErrorCode, FrameKind, Operation, Request,
+        Response, ResponsePayload, VaultState, RESPONSE_TIMEOUT, VERSION,
+    };
+    use vault_security::pairing::{Pairing, PairingToken, TOKEN_BYTES};
+    use zeroize::Zeroizing;
+
+    pub struct Server {
+        stop: Arc<AtomicBool>,
+    }
+
+    impl Server {
+        pub fn stop(&self) {
+            self.stop.store(true, Ordering::Release);
+        }
+    }
+
+    impl Drop for Server {
+        fn drop(&mut self) {
+            self.stop();
+        }
+    }
+
+    fn peer_uid(stream: UnixStream) -> std::io::Result<(UnixStream, u32)> {
+        stream.set_nonblocking(true)?;
+        let stream = tokio::net::UnixStream::from_std(stream)?;
+        let uid = stream.peer_cred()?.uid();
+        let stream = stream.into_std()?;
+        stream.set_nonblocking(false)?;
+        Ok((stream, uid))
+    }
+
+    fn private_directory(path: &Path, uid: u32) -> std::io::Result<()> {
+        match DirBuilder::new().mode(0o700).create(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+        let metadata = fs::symlink_metadata(path)?;
+        if !metadata.is_dir() || metadata.uid() != uid || metadata.mode() & 0o777 != 0o700 {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(())
+    }
+
+    struct SocketPath(PathBuf);
+
+    impl Drop for SocketPath {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+
+    pub fn start(app: AppHandle) -> std::io::Result<Server> {
+        let path = local::socket_path().ok_or(std::io::ErrorKind::NotFound)?;
+        let configured = std::env::var("KEEWEB_ALLOWED_ORIGIN").unwrap_or_default();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_io()
+            .build()?;
+        let uid = {
+            let _guard = runtime.enter();
+            let (own, _other) = UnixStream::pair()?;
+            peer_uid(own)?.1
+        };
+        let parent = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+        let base = parent.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+        let base_meta = fs::symlink_metadata(base)?;
+        if !base_meta.is_dir() || base_meta.uid() != uid || base_meta.mode() & 0o022 != 0 {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        private_directory(parent, uid)?;
+        // Never unlink an existing endpoint: it may belong to a live instance.
+        let listener = UnixListener::bind(&path)?;
+        let cleanup = SocketPath(path);
+        fs::set_permissions(&cleanup.0, fs::Permissions::from_mode(0o600))?;
+        let metadata = fs::symlink_metadata(&cleanup.0)?;
+        if !metadata.file_type().is_socket() || metadata.uid() != uid {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        listener.set_nonblocking(true)?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&stop);
+        std::thread::Builder::new()
+            .name("keeweb-ipc".into())
+            .spawn(move || {
+                let _cleanup = cleanup;
+                let _guard = runtime.enter();
+                while !flag.load(Ordering::Acquire) {
+                    match listener.accept() {
+                        Ok((stream, _)) => {
+                            if let Ok((stream, peer)) = peer_uid(stream) {
+                                let _ = serve(stream, peer == uid, &configured, &app);
+                            }
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                        Err(_) => break,
+                    }
+                }
+            })?;
+        Ok(Server { stop })
+    }
+
+    fn authenticate(
+        peer_verified: bool,
+        origin: &str,
+        configured: &str,
+        pairing: &Pairing,
+        candidate: &PairingToken,
+    ) -> bool {
+        transport::allowed_origin(origin, configured)
+            & pairing.authenticate(peer_verified, candidate)
+    }
+
+    fn serve(
+        stream: UnixStream,
+        peer_verified: bool,
+        configured: &str,
+        app: &AppHandle,
+    ) -> Result<(), ErrorCode> {
+        let until = Instant::now() + RESPONSE_TIMEOUT;
+        let mut stream = local::Deadline { stream, until };
+        let mut candidate = Zeroizing::new([0; TOKEN_BYTES]);
+        stream
+            .read_exact(&mut candidate[..])
+            .map_err(transport::io_code)?;
+        let candidate = PairingToken::from_secret(candidate);
+        let origin = transport::read_frame(&mut stream, FrameKind::Ipc)?
+            .ok_or(ErrorCode::Unauthenticated)?;
+        let origin = std::str::from_utf8(&origin).map_err(|_| ErrorCode::Unauthenticated)?;
+        let mut pairing = Pairing::default();
+        if peer_verified && transport::allowed_origin(origin, configured) {
+            if let Ok(token) = local::token(until) {
+                pairing.replace(token);
+            }
+        }
+        let authenticated = authenticate(peer_verified, origin, configured, &pairing, &candidate);
+        stream
+            .write_all(&[u8::from(authenticated)])
+            .map_err(transport::io_code)?;
+        if !authenticated {
+            return Err(ErrorCode::Unauthenticated);
+        }
+        let bytes = transport::read_frame(&mut stream, FrameKind::Ipc)?
+            .ok_or(ErrorCode::Invalid)?;
+        let request = decode_request(FrameKind::Ipc, &bytes)?;
+        let outcome = dispatch(app, &request.operation, until);
+        let mut response = Response {
+            v: VERSION,
+            id: request.id.clone(),
+            outcome,
+        };
+        let mut encoded = Zeroizing::new(match encode_response(FrameKind::Ipc, &request, &response) {
+            Ok(bytes) => bytes,
+            Err(code) => {
+                response.outcome = Err(code);
+                encode_response(FrameKind::Ipc, &request, &response)?
+            }
+        });
+        let result = transport::write_frame(&mut stream, FrameKind::Ipc, &encoded);
+        encoded.fill(0);
+        result
+    }
+
+    fn origin(value: &str, exact: bool) -> Option<String> {
+        let url = url::Url::parse(value).ok()?;
+        if !matches!(url.scheme(), "https" | "http")
+            || !url.username().is_empty()
+            || url.password().is_some()
+        {
+            return None;
+        }
+        if exact && (url.path() != "/" || url.query().is_some() || url.fragment().is_some()) {
+            return None;
+        }
+        Some(url.origin().ascii_serialization())
+    }
+
+    fn entry_id(id: EntryId) -> String {
+        id.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    fn matches(session: &mut Session, requested: &str) -> Result<Vec<EntrySummary>, ErrorCode> {
+        session.require_open().map_err(|_| ErrorCode::Locked)?;
+        let requested = origin(requested, true).ok_or(ErrorCode::Invalid)?;
+        let mut result = Vec::new();
+        for id in session.search("").map_err(|_| ErrorCode::Locked)? {
+            let detail = session.entry_detail(id).map_err(|_| ErrorCode::Locked)?;
+            let field = |name| {
+                detail
+                    .fields
+                    .iter()
+                    .find(|field| field.field == name && !field.protected)
+                    .and_then(|field| field.value.as_deref())
+            };
+            if field(FieldName::Url).and_then(|url| origin(url, false)).as_deref()
+                == Some(requested.as_str())
+            {
+                result.push(EntrySummary {
+                    id: entry_id(id),
+                    title: field(FieldName::Title).unwrap_or_default().into(),
+                    username: field(FieldName::UserName).unwrap_or_default().into(),
+                });
+            }
+        }
+        Ok(result)
+    }
+
+    fn state(session: &mut Session) -> VaultState {
+        session.expire(Instant::now());
+        if session.is_active() {
+            VaultState::Unlocked
+        } else {
+            VaultState::Locked
+        }
+    }
+
+    fn dispatch_session(
+        session: &mut Session,
+        op: &Operation,
+    ) -> Result<ResponsePayload, ErrorCode> {
+        match op {
+            Operation::Hello { .. } => Ok(ResponsePayload::Hello {
+                app: "KeeWeb".into(),
+                contract: VERSION,
+                state: state(session),
+            }),
+            Operation::Status => Ok(ResponsePayload::Status {
+                state: state(session),
+                // Session deliberately does not expose a path or vault name.
+                vault: String::new(),
+            }),
+            Operation::MatchOrigin { origin } => Ok(ResponsePayload::MatchOrigin {
+                entries: matches(session, origin)?,
+            }),
+            Operation::Reveal { .. } => {
+                session.require_open().map_err(|_| ErrorCode::Locked)?;
+                Err(ErrorCode::ConsentRequired)
+            }
+            Operation::Lock => {
+                session.lock(false).map_err(|_| ErrorCode::Denied)?;
+                Ok(ResponsePayload::Lock)
+            }
+        }
+    }
+
+    fn dispatch(
+        app: &AppHandle,
+        op: &Operation,
+        until: Instant,
+    ) -> Result<ResponsePayload, ErrorCode> {
+        let session = app.state::<Mutex<Session>>();
+        if let Operation::Reveal { origin, entry_id } = op {
+            {
+                let mut session = session.try_lock().map_err(|_| ErrorCode::Timeout)?;
+                if !matches(&mut session, origin)?.iter().any(|entry| &entry.id == entry_id) {
+                    return Err(ErrorCode::NotFound);
+                }
+            }
+            // No secret is read while waiting for the native consent dialog.
+            let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+            let origin_label = self::origin(origin, true).ok_or(ErrorCode::Invalid)?;
+            app.dialog()
+                .message(format!("Allow KeeWeb to reveal credentials for {origin_label}?"))
+                .title("KeeWeb")
+                .buttons(MessageDialogButtons::OkCancel)
+                .show(move |allowed| {
+                    let _ = sender.send(allowed);
+                });
+            let allowed = receiver
+                .recv_timeout(until.saturating_duration_since(Instant::now()))
+                .map_err(|_| ErrorCode::Timeout)?;
+            if !allowed {
+                return Err(ErrorCode::Denied);
+            }
+            // Keep the consent boundary closed until Session can expose a
+            // generation-bound identity (vault may change while dialog is open).
+            return Err(ErrorCode::ConsentRequired);
+        }
+        let outcome = {
+            let mut session = session.try_lock().map_err(|_| ErrorCode::Timeout)?;
+            dispatch_session(&mut session, op)
+        };
+        if matches!(op, Operation::Lock) {
+            let _ = app.run_on_main_thread({
+                let app = app.clone();
+                move || {
+                    let clipboard = app.state::<Mutex<crate::clipboard::NativePolicy>>();
+                    if let Ok(mut clipboard) = clipboard.try_lock() {
+                        let _ = clipboard.tick(false);
+                    };
+                }
+            });
+        }
+        outcome
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        const ORIGIN: &str = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
+
+        fn token(byte: u8) -> PairingToken {
+            PairingToken::from_secret(Zeroizing::new([byte; TOKEN_BYTES]))
+        }
+
+        #[test]
+        fn requires_pairing_token_and_verified_os_peer() {
+            let mut pairing = Pairing::default();
+            assert!(!authenticate(true, ORIGIN, ORIGIN, &pairing, &token(1)));
+            pairing.replace(token(1));
+            assert!(!authenticate(true, ORIGIN, ORIGIN, &pairing, &token(2)));
+            assert!(!authenticate(false, ORIGIN, ORIGIN, &pairing, &token(1)));
+            assert!(!authenticate(true, "wrong", ORIGIN, &pairing, &token(1)));
+            assert!(authenticate(true, ORIGIN, ORIGIN, &pairing, &token(1)));
+        }
+
+        #[test]
+        fn locked_match_and_reveal_do_not_disclose_entries() {
+            let mut session = Session::default();
+            for op in [
+                Operation::MatchOrigin {
+                    origin: "https://example.com".into(),
+                },
+                Operation::Reveal {
+                    origin: "https://example.com".into(),
+                    entry_id: "synthetic".into(),
+                },
+            ] {
+                assert!(matches!(
+                    dispatch_session(&mut session, &op),
+                    Err(ErrorCode::Locked)
+                ));
+            }
+        }
+
+        #[test]
+        fn exact_origin_includes_scheme_and_port() {
+            let requested = origin("https://example.com", true);
+            assert_eq!(requested, origin("https://example.com/path", false));
+            assert_ne!(requested, origin("https://other.example.com", true));
+            assert_ne!(requested, origin("https://example.com:8443", true));
+            assert_ne!(requested, origin("http://example.com", true));
+            assert!(origin("https://example.com/path", true).is_none());
+        }
+    }
+}
+
+#[cfg(unix)]
+pub use unix::{start, Server};
