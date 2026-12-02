@@ -431,8 +431,14 @@ impl PatchGuard {
     }
 
     pub(super) fn apply(&mut self, op: &PatchOp, times: Option<&keepass::db::Times>) -> Result<()> {
-        apply_op(&mut self.source, op, times)?;
-        apply_op(&mut self.expected, op, times)
+        // The model operation has already succeeded. An absent XML target
+        // now means the source or serializer cannot preserve its structure.
+        let apply = |root: &mut Node| match apply_op(root, op, times) {
+            Err(WriteError::MissingField) => Err(loss("Root/Group/Entry (patch target XML)")),
+            result => result,
+        };
+        apply(&mut self.source)?;
+        apply(&mut self.expected)
     }
 
     pub(super) fn verify(self, candidate: &[u8], max_bytes: usize) -> Result<()> {
@@ -660,6 +666,29 @@ mod tests {
                 assert!(matches!(result, Err(WriteError::XmlLoss(_))));
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn patch_missing_xml_target_is_loss_after_model_validation() -> Result<()> {
+        let id = [1; 16];
+        let uuid = uuid_text(&id);
+        let baseline = format!(
+            "<KeePassFile><Root><Group><Entry><UUID>{uuid}</UUID><String><Key>Title</Key><Value>old</Value></String></Entry></Group></Root></KeePassFile>"
+        );
+        let source = baseline.replace("<UUID>", "<UUID VendorFlag=\"x\">");
+        let mut guard = PatchGuard::new(source.as_bytes(), baseline.as_bytes(), 4096)?;
+        assert!(matches!(
+            guard.apply(
+                &PatchOp::UpdateField {
+                    entry: id,
+                    name: "Title".into(),
+                    value: "new".into(),
+                },
+                None,
+            ),
+            Err(WriteError::XmlLoss(_))
+        ));
         Ok(())
     }
 

@@ -115,6 +115,14 @@ pub struct KeepassWriter;
 impl KeepassWriter {
     /// Construct an empty patch. This also permits callers to use the patch
     /// builder without naming the type through the private writer module.
+    ///
+    /// ```
+    /// use vault_core::KeepassWriter;
+    ///
+    /// let mut patch = KeepassWriter::new_patch();
+    /// patch.update_field([1; 16], "Title".into(), "Example".into());
+    /// patch.delete_entry([2; 16]);
+    /// ```
     pub fn new_patch() -> VaultPatch {
         VaultPatch::default()
     }
