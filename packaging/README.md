@@ -1,11 +1,11 @@
 # Release et installation utilisateur — T12
 
-Dispatch : keeweb-rust-20261130/T12. Source : contrat Native Messaging v1.
+Dispatch : keeweb-rust-20261130/T12, correction T12b. Source : contrat Native Messaging v1 (PR #49).
 Aucun fichier de signature, certificat, secret ou coffre réel n'est nécessaire.
 
-## Blocages de la v1
+## Nom du host et limites de la v1
 
-- Le contrat impose `com.dc-tech.keeweb`. [Chrome](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging#native-messaging-host) interdit le tiret dans le nom d'un host. Le JSON produit respecte le contrat mais Chrome le rejettera. Ne pas publier ni installer sur un profil réel. Le script refuse l'installation normale ; `--contract-preview` permet exclusivement la recette isolée. Il faudra une décision coordonnée sur le nom dans le contrat, l'extension et le packaging (hors T12), pas un renommage silencieux.
+- Le nom du host est `com.dc_tech.keeweb` conformément à la décision de contrat (#49). Le script valide la règle Chrome : segments non vides de minuscules, chiffres et underscores, séparés par des points.
 - Le relais Rust `cfg(not(unix))` retourne actuellement `E_APP_DOWN` ; Windows est une cible de build et de packaging, pas une intégration IPC fonctionnelle.
 - L'identifiant de l'extension doit être fourni par l'opérateur à partir de la publication réelle. Aucun identifiant de production n'est inventé.
 
@@ -47,7 +47,7 @@ Archiver séparément par OS/architecture les deux binaires et les fichiers de
 Conserver le nom de compilation `native-messaging[.exe]` comme entrée du script ;
 le fichier installé s'appelle `keeweb-native-host[.exe]`.
 
-## Installation du host (après résolution du blocage Chrome)
+## Installation du host
 
 Python 3.9+ et Bash sur Unix (Bash est requis pour pipefail).
 Les scripts ne provisionnent ni ne lisent aucun jeton. L'origine unique fournie
@@ -69,13 +69,13 @@ sont pas supprimés, seuls le manifeste et le binaire gérés le sont.
 
 | OS | Manifeste | Binaire |
 | --- | --- | --- |
-| Linux | ~/.config/google-chrome/NativeMessagingHosts/com.dc-tech.keeweb.json | ~/.local/lib/keeweb/native-messaging/keeweb-native-host |
-| macOS | ~/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.dc-tech.keeweb.json | ~/Library/Application Support/KeeWeb/native-messaging/keeweb-native-host |
-| Windows | %LOCALAPPDATA%/KeeWeb/native-messaging/com.dc-tech.keeweb.json | %LOCALAPPDATA%/KeeWeb/native-messaging/keeweb-native-host.exe |
+| Linux | ~/.config/google-chrome/NativeMessagingHosts/com.dc_tech.keeweb.json | ~/.local/lib/keeweb/native-messaging/keeweb-native-host |
+| macOS | ~/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.dc_tech.keeweb.json | ~/Library/Application Support/KeeWeb/native-messaging/keeweb-native-host |
+| Windows | %LOCALAPPDATA%/KeeWeb/native-messaging/com.dc_tech.keeweb.json | %LOCALAPPDATA%/KeeWeb/native-messaging/keeweb-native-host.exe |
 
 Sous Windows, le même script Python gère le registre utilisateur (aucun HKLM,
 aucun administrateur). La valeur par défaut REG_SZ de
-`HKCU\Software\Google\Chrome\NativeMessagingHosts\com.dc-tech.keeweb`
+`HKCU\Software\Google\Chrome\NativeMessagingHosts\com.dc_tech.keeweb`
 est le chemin absolu du manifeste ; elle est supprimée à la désinstallation.
 Une inscription existante pointant vers un autre manifeste est refusée.
 
@@ -85,9 +85,6 @@ py -3 crates/native-messaging/install/host.py install --binary target/release/na
 py -3 crates/native-messaging/install/host.py uninstall --dry-run
 py -3 crates/native-messaging/install/host.py uninstall
 ```
-
-Les commandes d'installation ci-dessus échouent volontairement tant que le nom
-v1 n'est pas compatible Chrome. Ne pas ajouter le flag de preview sur un profil réel.
 
 ## Provision de l'environnement et de l'appairage (Unix)
 
@@ -107,6 +104,9 @@ Sous Linux, `XDG_RUNTIME_DIR` doit être absolu et identique pour les deux
 processus ; sur macOS en son absence, le socket est
 `~/Library/Application Support/keeweb/ipc.sock`. Le socket est créé par
 l'application, pas par l'installateur.
+
+Les identifiants du magasin de secrets (service macOS et attribut application Linux)
+conservent leur tiret ; ils ne sont pas des noms de host Chrome.
 
 Le jeton est le jeton d'appairage réel de l'opérateur, au format 32 octets
 encodés en 64 caractères hexadécimaux. Ne jamais le passer en argument, le
@@ -142,13 +142,14 @@ bash crates/native-messaging/install/test-install.sh
 ```
 
 Ce test crée un HOME temporaire (espaces dans le chemin), un exécutable
-synthétique, vérifie le refus du joker et du nom Chrome invalide, le dry-run,
+synthétique, vérifie la règle Chrome sur le nom retenu et le rejet d'un nom
+avec tiret dans une copie jetable, le refus du joker, le dry-run,
 deux installations avec contrôle JSON et chemin absolu, deux désinstallations,
 et l'absence de fichiers restants. Aucun lancement de Chrome ni accès au coffre
 ou au magasin de secrets. Le script fonctionne sur Linux/macOS ; Windows
 nécessite un profil jetable et une recette HKCU distincte.
 
-État de validation T12 : recette isolée Linux passée ; builds Rust release non
+État de validation T12b : recette isolée Linux passée ; builds Rust release non
 exécutés (Cargo absent de l'environnement isolé), macOS et Windows non
 disponibles. La CI Rust existante ne lance pas de build release ni cette
 recette ; ses résultats ne prouvent pas ces contrôles. Aucun déploiement.

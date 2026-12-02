@@ -9,10 +9,15 @@ import shutil
 import sys
 import tempfile
 
-NAME = "com.dc-tech.keeweb"
+NAME = "com.dc_tech.keeweb"
 KEY = r"Software\Google\Chrome\NativeMessagingHosts" + "\\" + NAME
 ORIGIN = re.compile(r"chrome-extension://[a-p]{32}/?")
 CHROME_NAME = re.compile(r"[a-z0-9_]+(?:\.[a-z0-9_]+)*")
+
+
+def validate_name(name):
+    if not isinstance(name, str) or not CHROME_NAME.fullmatch(name):
+        raise ValueError("invalid Chrome native host name")
 
 
 def paths():
@@ -93,9 +98,8 @@ def main():
     parser.add_argument("--binary", type=Path)
     parser.add_argument("--origin", help="exact Chrome extension origin")
     parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--contract-preview", action="store_true",
-                        help="allow an isolated preview of the invalid v1 host name")
     args = parser.parse_args()
+    validate_name(NAME)
     binary, manifest = paths()
     for path in (binary, manifest):
         check_file(path)
@@ -105,7 +109,7 @@ def main():
             raise ValueError("existing manifest is not managed by this installer")
     registration(manifest, False, True)  # check ownership before changes
     if args.action == "uninstall":
-        if args.binary is not None or args.origin is not None or args.contract_preview:
+        if args.binary is not None or args.origin is not None:
             raise ValueError("install options are not valid for uninstall")
         if not args.dry_run:
             registration(manifest, False, False)
@@ -118,11 +122,10 @@ def main():
     source = args.binary.resolve(strict=True)
     if not source.is_file() or (os.name != "nt" and not os.access(source, os.X_OK)):
         raise ValueError("source must be an executable regular file")
-    if not CHROME_NAME.fullmatch(NAME):
-        if not args.contract_preview:
-            raise ValueError("v1 host name rejected by Chrome; isolated --contract-preview only")
-        print("WARN: contract preview only; Chrome rejects the v1 host name", file=sys.stderr)
     data = json.loads(Path(__file__).with_name("manifest.json").read_text(encoding="utf-8"))
+    validate_name(data.get("name"))
+    if data["name"] != NAME:
+        raise ValueError("manifest name does not match configured host name")
     data.update(path=str(binary), allowed_origins=[args.origin])
     if args.dry_run:
         print(f"OK: would install {binary} and {manifest}")

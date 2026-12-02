@@ -1,5 +1,5 @@
 {
-  "name": "com.dc-tech.keeweb",
+  "name": "com.dc_tech.keeweb",
   "description": "KeeWeb native host",
   "path": "/chemin/absolu/keeweb-native-host",
   "type": "stdio",
