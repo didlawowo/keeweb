@@ -72,13 +72,20 @@ pas de saisie de secours.
 
 ```json
 {
-  "name": "com.dc-tech.keeweb",
+  "name": "com.dc_tech.keeweb",
   "description": "KeeWeb native host",
   "path": "/chemin/absolu/keeweb-native-host",
   "type": "stdio",
   "allowed_origins": ["chrome-extension://<id-de-notre-extension>"]
 }
 ```
+
+Le nom d'un host Native Messaging n'accepte que des minuscules alphanumériques,
+des underscores et des points : Chrome rejette le tiret (vérifié sur la
+documentation Chrome, 2026-12-02). Le nom retenu est donc `com.dc_tech.keeweb`,
+et non `com.dc-tech.keeweb` ; l'identifiant Tauri et les services du trousseau
+gardent leur tiret, sans rapport avec cette contrainte.
+
 
 L'identifiant de l'extension est figé au moment de la publication et documenté dans
 `extension/chrome` (P5). Aucune autre origine n'est acceptée, y compris une version
