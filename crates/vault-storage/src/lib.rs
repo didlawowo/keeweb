@@ -4,9 +4,11 @@
 
 mod atomic;
 mod lease;
+mod replace;
 
-pub use atomic::{replace_with, write_new_with};
+pub use atomic::write_new_with;
 pub use lease::FileLease;
+pub use replace::replace_with;
 
 #[cfg(test)]
 mod tests {
