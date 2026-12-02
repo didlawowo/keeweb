@@ -13,7 +13,9 @@ permissions:
 jobs:
   workspace:
     runs-on: ubuntu-24.04
-    timeout-minutes: 9
+    # L'installation des dépendances Tauri via apt varie de 1 à 7 minutes sur un
+    # runner hébergé ; à 9 minutes le job était annulé avant les contrôles.
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
