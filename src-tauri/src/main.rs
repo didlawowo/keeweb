@@ -2,6 +2,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 pub mod clipboard;
+#[cfg(unix)]
+mod ipc;
 pub mod password_tools;
 
 use std::sync::Mutex;
@@ -207,6 +209,13 @@ fn main() {
         .manage(Mutex::new(Session::default()))
         .manage(Mutex::new(NativePolicy::default()))
         .setup(|app| {
+            #[cfg(unix)]
+            match ipc::start(app.handle().clone()) {
+                Ok(server) => {
+                    app.manage(server);
+                }
+                Err(_) => eprintln!("IPC unavailable"),
+            }
             let handle = app.handle().clone();
             let _ = std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_secs(1));
@@ -271,6 +280,12 @@ fn main() {
         std::process::exit(1);
     };
     app.run(|handle, event| {
+        #[cfg(unix)]
+        if matches!(&event, tauri::RunEvent::Exit) {
+            if let Some(server) = handle.try_state::<ipc::Server>() {
+                server.stop();
+            }
+        }
         if let tauri::RunEvent::ExitRequested { api, .. } = event {
             let state = handle.state::<Mutex<Session>>();
             if state
