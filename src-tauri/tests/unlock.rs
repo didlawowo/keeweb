@@ -135,7 +135,10 @@ fn wrong_password_is_redacted_and_releases_lease() {
 fn oversized_vault_is_rejected_without_loading() {
     let dir = TestDir::new();
     let path = dir.0.join("oversized.kdbx");
-    File::create(&path).unwrap().set_len(max_bytes() + 1).unwrap();
+    File::create(&path)
+        .unwrap()
+        .set_len(max_bytes() + 1)
+        .unwrap();
     let mut session = selected(path);
     assert_eq!(session.unlock(password(PASSWORD)), Err("invalid_input"));
     assert_locked(&session);
@@ -148,7 +151,10 @@ fn oversized_keyfile_is_rejected_and_releases_vault_lease() {
         return;
     };
     let key = dir.0.join("oversized.key");
-    File::create(&key).unwrap().set_len(1024 * 1024 + 1).unwrap();
+    File::create(&key)
+        .unwrap()
+        .set_len(1024 * 1024 + 1)
+        .unwrap();
     let mut session = selected(path.clone());
     session.select_key(key).unwrap();
     assert_eq!(session.unlock(password(PASSWORD)), Err("invalid_input"));
@@ -168,7 +174,10 @@ fn valid_bounded_keyfile_is_used_for_authentication() {
     session.select_key(key).unwrap();
     // This fixture was encrypted with a password only. Adding a key file
     // must change the composite key, not silently ignore the selected file.
-    assert_eq!(session.unlock(password(PASSWORD)), Err("invalid_credentials"));
+    assert_eq!(
+        session.unlock(password(PASSWORD)),
+        Err("invalid_credentials")
+    );
     assert_locked(&session);
     assert_eq!(session.unlock(None), Err("invalid_credentials"));
     assert_locked(&session);
