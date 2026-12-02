@@ -14,6 +14,29 @@ et les tests node:test sont indépendants. `npm run build` produit `dist/`,
 à charger tel quel (pas de bundler, pas de ressources distantes).
 La CI Rust existante ne lance pas ces commandes ; aucune modification de CI.
 
+## Bloquant d'intégration Chrome — à corriger hors T9
+
+La recette ci-dessous décrit le contrat actuel mais ne peut pas aboutir en l'état :
+- Le nom contractuel `com.dc-tech.keeweb` contient un tiret, interdit par
+  [Chrome Native Messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging#native-messaging-host).
+  Chrome rejette le nom avant le lancement du host. Un nom valide proposé serait
+  `com.dc_tech.keeweb`, à approuver dans une correction coordonnée du contrat,
+  de l'extension et du packaging. Aucun alias/fallback silencieux.
+- Chrome transmet l'origine sous forme d'URL avec slash final
+  (`chrome-extension://<id>/` sur Linux/macOS, cf.
+  [MDN](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Chrome_incompatibilities)
+  et [Chromium](https://chromium.googlesource.com/chromium/src/+/HEAD/chrome/browser/extensions/api/messaging/launch_context.cc),
+  `origin.spec()`). T8 refuse explicitement le slash dans son test
+  `exact_extension_origin`. Le host doit canonicaliser strictement cette
+  représentation vers l'identité appairée, sans accepter de chemin ni de joker.
+  Ne pas contourner en réécrivant argv côté extension.
+- Le navigateur local de validation est administrativement bloqué
+  (`ERR_BLOCKED_BY_ADMINISTRATOR` sur chrome://extensions/). Le constat ci-dessus
+  est documentaire/code, pas un test de bout en bout exécuté.
+
+Aucune modification de contrat ni Rust dans T9. Ne pas fusionner avant décision
+sur ces incompatibilités et recette réelle avec un coffre synthétique.
+
 ## Recette avec le host
 
 1. Construire le host depuis la racine (`cargo build -p native-messaging --locked`).
