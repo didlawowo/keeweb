@@ -3,6 +3,7 @@ set -euo pipefail
 here=$(cd -- "$(dirname -- "$0")" && pwd)
 root=$(mktemp -d)
 trap 'rm -rf -- "$root"' EXIT
+root=$(cd -- "$root" && pwd -P)
 export HOME="$root/profile with spaces"
 mkdir -p "$HOME"
 source_binary="$root/synthetic-host"
