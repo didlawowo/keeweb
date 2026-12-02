@@ -2,16 +2,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 pub mod clipboard;
-pub mod edit;
 pub mod password_tools;
-pub mod session;
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use clipboard::NativePolicy;
-use edit::{EntryDetail, FieldName, Request};
-use session::{Session, Status};
+use keeweb_desktop::edit::{EntryDetail, FieldName, Request};
+use keeweb_desktop::session::{Session, Status};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use vault_core::EntryId;
@@ -63,13 +61,16 @@ fn clear_key(state: State<'_, Mutex<Session>>) -> CommandResult {
 }
 
 #[tauri::command]
-fn unlock_vault(password: Option<String>, state: State<'_, Mutex<Session>>) -> CommandResult {
-    let password = password.map(zeroize::Zeroizing::new);
-    let mut session = state.lock().map_err(|_| "internal")?;
-    // vault-storage currently exports only write_new_with. Do not bypass its
-    // missing read/lock API by opening arbitrary files in this command.
-    session.unlock_with(password, |_, _, _| Err("storage_unavailable"))?;
-    Ok(session.status())
+async fn unlock_vault(password: Option<String>, app: AppHandle) -> CommandResult {
+    let password = password.map(Zeroizing::new);
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Mutex<Session>>();
+        let mut session = state.lock().map_err(|_| "internal")?;
+        session.unlock(password)?;
+        Ok(session.status())
+    })
+    .await
+    .map_err(|_| "internal")?
 }
 
 // All native clipboard operations run on the GUI thread. Never wait for

@@ -1,4 +1,4 @@
-# T5 / T5b — synthetic acceptance
+# T5 / T5b / T5c — synthetic acceptance
 
 The desktop now exposes typed, allow-listed edit, detail, search, generate,
 TOTP, copy, clipboard preference and save commands. Protected existing values
@@ -11,16 +11,20 @@ The inactivity timeout remains 5 minutes. Dirty sessions freeze and hide
 metadata until explicit discard or verified save; a real encrypted writer is
 required for full eviction. Drafts not applied to the vault are cleared on idle (the editor explicitly warns about this). Window close and application exit reject unsaved model changes. Clipboard setting is session-local; direct WebView copy/cut is blocked while unlocked to route copies through the expiry policy.
 
-**Storage remains intentionally fail-closed.** No direct file open or fake
-production unlock. Save returns storage_unavailable and retains dirty data.
-Real unlock/save and native GUI acceptance require the separately owned storage
-read lease/replace and KDBX writer.
+**Real unlock is wired (T5c).** FileLease holds an exclusive non-blocking
+lock over the bounded 64 MiB snapshot until session lock/drop. Key files are
+separately bounded to 1 MiB with an extra-byte probe and zeroized temporary
+bytes. Authentication failures are redacted; wrong credentials and corrupted
+authenticated content share a code. Save is deliberately fail-closed with
+storage_unavailable until T16 (#41), preserving dirty state. No direct vault
+file opening or writing in product code.
 
-After those APIs are integrated, use only a disposable synthetic fixture from
-fixtures/README.md. Unlock, create in a selected group, edit fields (blank
+Use only a disposable synthetic fixture from fixtures/README.md. Unlock, create in a selected group, edit fields (blank
 protected fields unchanged unless explicitly edited), search title/username/URL,
-delete with confirmation, save and reopen. Check unknown fields/history and
-attachments survive. Test save failure and lock/close discard confirmation.
+delete with confirmation. Save must fail with storage_unavailable; edited
+values remain in memory. Confirm lock/close discard protection. Explicitly
+discard, reopen and verify the original fixture is unchanged. Successful save
+and round-trip acceptance await T16.
 Generate a 24-character password; set TOTP to the public RFC seed
 GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ and compare against an independent authenticator.
 Copy synthetic password, verify expiry at 30 s, replacement clipboard content
@@ -30,4 +34,8 @@ Check idle timeout and activity reset. No real vault or secret.
 Run cargo fmt --all --check, cargo clippy --workspace --locked -- -D warnings,
 cargo test --workspace --locked; regenerate UI with
 tsc --strict --target ES2022 --module none --lib ES2022,DOM --outFile web/main.js main.ts
-from ui/. Native GUI recipe not executed.
+from ui/. Native GUI recipe not executed. The integration target
+`cargo test -p keeweb-desktop --test unlock --locked -- --nocapture` opens
+fixture copies, checks serialization, lease contention/release, invalid
+credentials, oversized vault/key files and failed-save dirty-state retention.
+Missing generated fixture prints an explicit SKIP; generate it before running.

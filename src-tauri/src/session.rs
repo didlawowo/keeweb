@@ -82,7 +82,7 @@ fn scrub_group(group: &mut Group) {
 
 struct Opened {
     vault: Vault,
-    // The future vault-storage read guard is held here until lock/drop.
+    // The exclusive encrypted snapshot lease is held until lock/drop.
     _lease: Box<dyn Send>,
 }
 
@@ -148,6 +148,11 @@ impl Session {
         Ok(())
     }
 
+    /// Production unlock through the storage lease and bounded KDBX reader.
+    pub fn unlock(&mut self, password: Option<Zeroizing<String>>) -> Result<(), &'static str> {
+        self.unlock_with(password, crate::storage_open::open)
+    }
+
     pub fn unlock_with(
         &mut self,
         password: Option<Zeroizing<String>>,
@@ -200,7 +205,7 @@ impl Session {
     }
 
     /// The callback must perform verified encrypted persistence. Failure leaves
-    /// the in-memory changes dirty. No production writer exists on this base.
+    /// the in-memory changes dirty. Production save awaits T16 (#41).
     pub fn save_with(
         &mut self,
         save: impl FnOnce(&Vault) -> Result<(), &'static str>,

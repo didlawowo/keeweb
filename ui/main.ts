@@ -70,13 +70,14 @@ function allowDraftDiscard(): boolean {
 }
 function report(error: unknown): void {
     const messages: Record<string, string> = {
-        storage_unavailable: 'Secure storage integration is not available in this build. Changes have not been saved.',
-        invalid_input: 'Invalid input or unsupported TOTP configuration.',
-        invalid_vault: 'Unable to open the vault with these credentials.',
+        storage_unavailable: 'Saving is not available yet. Changes have not been saved.',
+        invalid_input: 'Invalid input, unreadable file, size limit exceeded, or unsupported TOTP configuration.',
+        invalid_vault: 'Invalid or unsupported vault format.',
+        invalid_credentials: 'Unable to authenticate the vault. Credentials may be incorrect or the vault may be damaged.',
         confirmation_required: 'Unsaved changes require explicit discard or a successful save.',
         clipboard_disabled: 'Clipboard copying is disabled.',
         clipboard_unavailable: 'Native clipboard unavailable.',
-        locked: 'Vault locked.',
+        locked: 'Vault locked or already in use.',
         not_found: 'Entry or field not found.',
         entropy_unavailable: 'Secure randomness unavailable.'
     };
