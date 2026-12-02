@@ -105,14 +105,13 @@ pub(crate) mod local {
                 }
             }
         }
-        let mut output = child.wait_with_output().map_err(io_code)?;
-        let result = if output.status.success() {
-            parse_token(&output.stdout)
+        let output = child.wait_with_output().map_err(io_code)?;
+        let bytes = vault_security::secrets::SecretBytes::new(output.stdout);
+        if output.status.success() {
+            parse_token(bytes.expose_secret())
         } else {
             Err(ErrorCode::Unauthenticated)
-        };
-        output.stdout.fill(0);
-        result
+        }
     }
 
     fn parse_token(bytes: &[u8]) -> Result<PairingToken, ErrorCode> {

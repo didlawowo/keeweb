@@ -21,8 +21,8 @@ mod unix {
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
     use vault_core::EntryId;
     use vault_protocol::{
-        decode_request, encode_response, EntrySummary, ErrorCode, FrameKind, Operation, Request,
-        Response, ResponsePayload, VaultState, RESPONSE_TIMEOUT, VERSION,
+        decode_request, encode_response, EntrySummary, ErrorCode, FrameKind, Operation, Response,
+        ResponsePayload, VaultState, RESPONSE_TIMEOUT, VERSION,
     };
     use vault_security::pairing::{Pairing, PairingToken, TOKEN_BYTES};
     use zeroize::{Zeroize, Zeroizing};
@@ -73,6 +73,34 @@ mod unix {
         }
     }
 
+    struct Rate {
+        window: Instant,
+        count: u32,
+    }
+
+    impl Rate {
+        fn new() -> Self {
+            Self {
+                window: Instant::now(),
+                count: 0,
+            }
+        }
+
+        // There is exactly one configured extension origin. A connection
+        // handles exactly one request; this bounds aggregate authenticated traffic.
+        fn accept(&mut self, now: Instant) -> bool {
+            if now.saturating_duration_since(self.window) >= Duration::from_secs(1) {
+                self.window = now;
+                self.count = 0;
+            }
+            if self.count >= 10 {
+                return false;
+            }
+            self.count += 1;
+            true
+        }
+    }
+
     pub fn start(app: AppHandle) -> std::io::Result<Server> {
         let path = local::socket_path().ok_or(std::io::ErrorKind::NotFound)?;
         let configured = std::env::var("KEEWEB_ALLOWED_ORIGIN").unwrap_or_default();
@@ -102,16 +130,29 @@ mod unix {
         listener.set_nonblocking(true)?;
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
-        std::thread::Builder::new()
+        let _ = std::thread::Builder::new()
             .name("keeweb-ipc".into())
             .spawn(move || {
                 let _cleanup = cleanup;
                 let _guard = runtime.enter();
+                let mut rate = Rate::new();
                 while !flag.load(Ordering::Acquire) {
                     match listener.accept() {
                         Ok((stream, _)) => {
                             if let Ok((stream, peer)) = peer_uid(stream) {
-                                let _ = serve(stream, peer == uid, &configured, &app);
+                                let _ = serve_with(
+                                    stream,
+                                    peer == uid,
+                                    &configured,
+                                    local::token,
+                                    |op, until| {
+                                        if rate.accept(Instant::now()) {
+                                            dispatch(&app, op, until)
+                                        } else {
+                                            Err(ErrorCode::RateLimited)
+                                        }
+                                    },
+                                );
                             }
                         }
                         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -135,11 +176,12 @@ mod unix {
             & pairing.authenticate(peer_verified, candidate)
     }
 
-    fn serve(
+    fn serve_with(
         stream: UnixStream,
         peer_verified: bool,
         configured: &str,
-        app: &AppHandle,
+        lookup: impl FnOnce(Instant) -> Result<PairingToken, ErrorCode>,
+        dispatch: impl FnOnce(&Operation, Instant) -> Result<ResponsePayload, ErrorCode>,
     ) -> Result<(), ErrorCode> {
         let until = Instant::now() + RESPONSE_TIMEOUT;
         let mut stream = local::Deadline { stream, until };
@@ -153,7 +195,7 @@ mod unix {
         let origin = std::str::from_utf8(&origin).map_err(|_| ErrorCode::Unauthenticated)?;
         let mut pairing = Pairing::default();
         if peer_verified && transport::allowed_origin(origin, configured) {
-            if let Ok(token) = local::token(until) {
+            if let Ok(token) = lookup(until) {
                 pairing.replace(token);
             }
         }
@@ -167,7 +209,7 @@ mod unix {
         let bytes = transport::read_frame(&mut stream, FrameKind::Ipc)?
             .ok_or(ErrorCode::Invalid)?;
         let request = decode_request(FrameKind::Ipc, &bytes)?;
-        let outcome = dispatch(app, &request.operation, until);
+        let outcome = dispatch(&request.operation, until);
         let mut response = Response {
             v: VERSION,
             id: request.id.clone(),
@@ -199,7 +241,11 @@ mod unix {
         if exact && (url.path() != "/" || url.query().is_some() || url.fragment().is_some()) {
             return None;
         }
-        Some(url.origin().ascii_serialization())
+        let canonical = url.origin().ascii_serialization();
+        if exact && value != canonical && value.strip_suffix('/') != Some(canonical.as_str()) {
+            return None;
+        }
+        Some(canonical)
     }
 
     fn entry_id(id: EntryId) -> String {
@@ -252,10 +298,7 @@ mod unix {
         }
     }
 
-    fn dispatch_session(
-        session: &mut Session,
-        op: &Operation,
-    ) -> Result<ResponsePayload, ErrorCode> {
+    fn dispatch_session(session: &mut Session, op: &Operation) -> Result<ResponsePayload, ErrorCode> {
         match op {
             Operation::Hello { .. } => Ok(ResponsePayload::Hello {
                 app: "KeeWeb".into(),
@@ -307,7 +350,10 @@ mod unix {
             let (sender, receiver) = std::sync::mpsc::sync_channel(1);
             let origin_label = self::origin(origin, true).ok_or(ErrorCode::Invalid)?;
             app.dialog()
-                .message(format!("Allow KeeWeb to reveal credentials for {origin_label}?"))
+                .message(format!(
+                    "Allow KeeWeb to reveal credentials for {origin_label} (account: {})?",
+                    username.escape_default()
+                ))
                 .title("KeeWeb")
                 .buttons(MessageDialogButtons::OkCancel)
                 .show(move |allowed| {
@@ -395,6 +441,80 @@ mod unix {
                     Err(ErrorCode::Locked)
                 ));
             }
+        }
+
+        #[test]
+        fn socket_refuses_unpaired_and_wrong_token_before_dispatch() {
+            for stored in [None, Some(2)] {
+                let (mut client, server) = UnixStream::pair().unwrap();
+                let worker = std::thread::spawn(move || {
+                    serve_with(
+                        server,
+                        true,
+                        ORIGIN,
+                        |_| stored.map(token).ok_or(ErrorCode::Unauthenticated),
+                        |_, _| panic!("unauthenticated request reached dispatch"),
+                    )
+                });
+                client.write_all(token(1).expose_secret()).unwrap();
+                transport::write_frame(&mut client, FrameKind::Ipc, ORIGIN.as_bytes()).unwrap();
+                let mut ack = [1];
+                client.read_exact(&mut ack).unwrap();
+                assert_eq!(ack, [0]);
+                assert_eq!(worker.join().unwrap(), Err(ErrorCode::Unauthenticated));
+            }
+        }
+
+        #[test]
+        fn authenticated_socket_returns_exactly_one_locked_response() {
+            use vault_protocol::{decode_response, encode_request, Request};
+
+            let (mut client, server) = UnixStream::pair().unwrap();
+            let worker = std::thread::spawn(move || {
+                let mut session = Session::default();
+                serve_with(
+                    server,
+                    true,
+                    ORIGIN,
+                    |_| Ok(token(1)),
+                    |op, _| dispatch_session(&mut session, op),
+                )
+            });
+            client.write_all(token(1).expose_secret()).unwrap();
+            transport::write_frame(&mut client, FrameKind::Ipc, ORIGIN.as_bytes()).unwrap();
+            let mut ack = [0];
+            client.read_exact(&mut ack).unwrap();
+            assert_eq!(ack, [1]);
+            let request = Request {
+                v: VERSION,
+                id: "synthetic".into(),
+                operation: Operation::MatchOrigin {
+                    origin: "https://example.com".into(),
+                },
+            };
+            let bytes = encode_request(FrameKind::Ipc, &request).unwrap();
+            transport::write_frame(&mut client, FrameKind::Ipc, &bytes).unwrap();
+            let bytes = transport::read_frame(&mut client, FrameKind::Ipc)
+                .unwrap()
+                .unwrap();
+            let response = decode_response(FrameKind::Ipc, &request, &bytes).unwrap();
+            assert!(matches!(response.outcome, Err(ErrorCode::Locked)));
+            assert_eq!(worker.join().unwrap(), Ok(()));
+            assert_eq!(
+                transport::read_frame(&mut client, FrameKind::Ipc).unwrap(),
+                None
+            );
+        }
+
+        #[test]
+        fn rate_limit_resets_after_one_second() {
+            let mut rate = Rate::new();
+            let now = rate.window;
+            for _ in 0..10 {
+                assert!(rate.accept(now));
+            }
+            assert!(!rate.accept(now));
+            assert!(rate.accept(now + Duration::from_secs(1)));
         }
 
         #[test]
