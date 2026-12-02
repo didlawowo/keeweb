@@ -1,0 +1,7 @@
+* { box-sizing: border-box; }
+body { color-scheme: light dark; font: 14px system-ui, sans-serif; min-width: 290px; max-width: 390px; margin: 14px; }
+h1 { font-size: 19px; margin: 0 0 12px; }
+button { font: inherit; display: block; width: 100%; padding: 9px; margin: 5px 0; text-align: left; overflow-wrap: anywhere; }
+button:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+p { overflow-wrap: anywhere; }
+#origin { font-weight: 600; }
