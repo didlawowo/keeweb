@@ -17,11 +17,11 @@ La CI Rust existante ne lance pas ces commandes ; aucune modification de CI.
 ## Bloquant d'intégration Chrome — à corriger hors T9
 
 La recette ci-dessous décrit le contrat actuel mais ne peut pas aboutir en l'état :
-- Le nom contractuel `com.dc-tech.keeweb` contient un tiret, interdit par
+- Le nom `com.dc_tech.keeweb` retenu dans la PR de contrat #49 est valide pour
   [Chrome Native Messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging#native-messaging-host).
-  Chrome rejette le nom avant le lancement du host. Un nom valide proposé serait
-  `com.dc_tech.keeweb`, à approuver dans une correction coordonnée du contrat,
-  de l'extension et du packaging. Aucun alias/fallback silencieux.
+  T9b l'utilise directement dans connectNative ; T12 (#47) doit fournir le
+  manifeste d'installation portant exactement ce nom. L'extension ne produit
+  pas ce manifeste et n'utilise aucun alias/fallback.
 - Chrome transmet l'origine sous forme d'URL avec slash final
   (`chrome-extension://<id>/` sur Linux/macOS, cf.
   [MDN](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Chrome_incompatibilities)
@@ -34,8 +34,8 @@ La recette ci-dessous décrit le contrat actuel mais ne peut pas aboutir en l'é
   (`ERR_BLOCKED_BY_ADMINISTRATOR` sur chrome://extensions/). Le constat ci-dessus
   est documentaire/code, pas un test de bout en bout exécuté.
 
-Aucune modification de contrat ni Rust dans T9. Ne pas fusionner avant décision
-sur ces incompatibilités et recette réelle avec un coffre synthétique.
+Aucune modification de contrat ni Rust dans T9/T9b. Ne pas fusionner avant
+alignement de T12, résolution du point argv et recette réelle avec un coffre synthétique.
 
 ## Recette avec le host
 
@@ -44,7 +44,7 @@ sur ces incompatibilités et recette réelle avec un coffre synthétique.
    Charger l'extension non empaquetée, choisir dist). Relever son ID. L'ID de
    publication sera figé en P5 ; ne pas réutiliser un manifeste de test.
 2. Enregistrer le manifeste Native Messaging selon les chemins Chrome de l'OS :
-   name com.dc-tech.keeweb, description KeeWeb native host, path absolu du binaire,
+   name com.dc_tech.keeweb, description KeeWeb native host, path absolu du binaire,
    type stdio, allowed_origins contenant exactement chrome-extension://<id>.
    Le host et le desktop doivent recevoir KEEWEB_ALLOWED_ORIGIN avec cette même
    valeur, et être appairés via le mécanisme desktop T7/T8. Si Chrome ne transmet

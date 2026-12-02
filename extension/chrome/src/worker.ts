@@ -1,7 +1,7 @@
 import { decode, request, ProtocolError, sameOrigin, webOrigin, isPopupRequest, trustedPopup } from './protocol.js';
 import type { Context, Op, RequestPayload, ReplyPayload, PopupRequest } from './protocol.js';
 import { probe, fillDocument } from './content.js';
-const HOST = 'com.dc-tech.keeweb';
+const HOST = 'com.dc_tech.keeweb';
 const TIMEOUT = 5000;
 function native<K extends Op>(op: K, payload: RequestPayload[K]): Promise<ReplyPayload[K]> {
   const id = crypto.randomUUID();
