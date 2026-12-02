@@ -79,11 +79,22 @@ pub(crate) mod local {
     pub(crate) fn token(deadline: Instant) -> Result<PairingToken, ErrorCode> {
         let mut command = if cfg!(target_os = "macos") {
             let mut command = Command::new("/usr/bin/security");
-            command.args(["find-generic-password", "-s", "com.dc-tech.keeweb.ipc", "-w"]);
+            command.args([
+                "find-generic-password",
+                "-s",
+                "com.dc-tech.keeweb.ipc",
+                "-w",
+            ]);
             command
         } else {
             let mut command = Command::new("/usr/bin/secret-tool");
-            command.args(["lookup", "application", "com.dc-tech.keeweb", "purpose", "ipc"]);
+            command.args([
+                "lookup",
+                "application",
+                "com.dc-tech.keeweb",
+                "purpose",
+                "ipc",
+            ]);
             command
         };
         let mut child = command

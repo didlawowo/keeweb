@@ -206,8 +206,8 @@ mod unix {
         if !authenticated {
             return Err(ErrorCode::Unauthenticated);
         }
-        let bytes = transport::read_frame(&mut stream, FrameKind::Ipc)?
-            .ok_or(ErrorCode::Invalid)?;
+        let bytes =
+            transport::read_frame(&mut stream, FrameKind::Ipc)?.ok_or(ErrorCode::Invalid)?;
         let request = decode_request(FrameKind::Ipc, &bytes)?;
         let outcome = dispatch(&request.operation, until);
         let mut response = Response {
@@ -265,7 +265,9 @@ mod unix {
                     .find(|field| field.field == name && !field.protected)
                     .and_then(|field| field.value.as_deref())
             };
-            if field(FieldName::Url).and_then(|url| origin(url, false)).as_deref()
+            if field(FieldName::Url)
+                .and_then(|url| origin(url, false))
+                .as_deref()
                 == Some(requested.as_str())
             {
                 result.push(EntrySummary {
@@ -298,7 +300,10 @@ mod unix {
         }
     }
 
-    fn dispatch_session(session: &mut Session, op: &Operation) -> Result<ResponsePayload, ErrorCode> {
+    fn dispatch_session(
+        session: &mut Session,
+        op: &Operation,
+    ) -> Result<ResponsePayload, ErrorCode> {
         match op {
             Operation::Hello { .. } => Ok(ResponsePayload::Hello {
                 app: "KeeWeb".into(),
