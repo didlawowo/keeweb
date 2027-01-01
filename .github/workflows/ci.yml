@@ -30,8 +30,8 @@ jobs:
           node-version: "20"
       - name: Install Tauri system dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          bash .github/scripts/retry.sh sudo timeout --kill-after=10 120 apt-get update
+          bash .github/scripts/retry.sh sudo timeout --kill-after=10 600 apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
             patchelf libssl-dev file
       - name: Format
@@ -111,7 +111,7 @@ jobs:
         run: |
           bash .github/scripts/setup-rust.sh 1.94.0 --profile minimal --component rustfmt
           export PATH="$HOME/.cargo/bin:$PATH"
-          rustup toolchain install nightly-2026-11-29 --profile minimal
+          bash .github/scripts/retry.sh timeout --kill-after=10 180 rustup toolchain install nightly-2026-11-29 --profile minimal
           bash fuzz/ci-install.sh fuzz
       - name: Format fuzz harnesses
         run: cargo fmt --manifest-path fuzz/Cargo.toml --all --check

@@ -13,8 +13,9 @@ if [[ $(uname -m) != x86_64 ]]; then
   exit 1
 fi
 
-sudo apt-get update
-sudo apt-get install -y --no-install-recommends build-essential pkg-config python3 xz-utils
+retry="$(dirname "${BASH_SOURCE[0]}")/retry.sh"
+bash "$retry" sudo timeout --kill-after=10 120 apt-get update
+bash "$retry" sudo timeout --kill-after=10 300 apt-get install -y --no-install-recommends build-essential pkg-config python3 xz-utils
 
 export PATH="$HOME/.cargo/bin:$PATH"
 if [[ -n "${GITHUB_PATH:-}" ]]; then
@@ -25,6 +26,7 @@ if ! command -v rustup > /dev/null; then
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
   curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --retry 3 \
+    --connect-timeout 20 --max-time 120 \
     "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/x86_64-unknown-linux-gnu/rustup-init" \
     -o "$tmp/rustup-init"
   echo "$RUSTUP_SHA256  $tmp/rustup-init" | sha256sum --check --strict
@@ -32,5 +34,5 @@ if ! command -v rustup > /dev/null; then
   "$tmp/rustup-init" -y --no-modify-path --profile minimal --default-toolchain none
 fi
 
-rustup toolchain install "$@"
+bash "$retry" timeout --kill-after=10 180 rustup toolchain install "$@"
 rustup show
