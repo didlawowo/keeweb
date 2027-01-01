@@ -1,9 +1,8 @@
 //! State and redacted WebView projection. A storage lease must outlive the
 //! unlocked vault. No path, protected field, key or attachment is serialized.
 
-#[cfg(test)]
-use std::path::Path;
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -15,6 +14,111 @@ use crate::storage_open::Storage;
 use vault_security::secrets::SecretString;
 
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// Provenance required by the strict vault-selection policy. `Front` is never
+/// accepted: only a native picker or an explicitly known vault can authorize
+/// a path. The existing `select_vault` API remains available to callers which
+/// have already performed that validation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VaultPathOrigin {
+    Native,
+    Known,
+    Front,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LinkKind {
+    Http,
+    Https,
+    Mailto,
+    File,
+}
+
+/// Validate and canonicalize a vault path without creating, truncating or
+/// moving anything. Errors are deliberately static and contain no path or
+/// vault data.
+pub fn validate_vault_path(
+    path: &Path,
+    origin: VaultPathOrigin,
+    known: &[PathBuf],
+) -> Result<PathBuf, &'static str> {
+    if origin == VaultPathOrigin::Front
+        || !path.is_absolute()
+        || !path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("kdbx"))
+    {
+        return Err("invalid_input");
+    }
+    let metadata = fs::symlink_metadata(path).map_err(|_| "invalid_input")?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() {
+        return Err("invalid_input");
+    }
+    let canonical = fs::canonicalize(path).map_err(|_| "invalid_input")?;
+    if origin == VaultPathOrigin::Known {
+        let listed = known.iter().any(|candidate| {
+            fs::symlink_metadata(candidate).is_ok_and(|metadata| {
+                metadata.is_file() && !metadata.file_type().is_symlink()
+            }) && fs::canonicalize(candidate).is_ok_and(|candidate| candidate == canonical)
+        });
+        if !listed {
+            return Err("invalid_input");
+        }
+    }
+    Ok(canonical)
+}
+
+/// Validate a link before an opener is called. No input is included in an
+/// error, so a rejected link cannot disclose a local path or vault content.
+pub fn validate_link(value: &str) -> Result<LinkKind, &'static str> {
+    if value.len() > 8192 || value.chars().any(char::is_control) {
+        return Err("invalid_link");
+    }
+    let url = url::Url::parse(value).map_err(|_| "invalid_link")?;
+    match url.scheme() {
+        "http" | "https" => {
+            if url.host_str().is_none()
+                || !url.username().is_empty()
+                || url.password().is_some()
+            {
+                return Err("invalid_link");
+            }
+            if url.scheme() == "http" {
+                Ok(LinkKind::Http)
+            } else {
+                Ok(LinkKind::Https)
+            }
+        }
+        "mailto" => {
+            if url.path().is_empty() {
+                return Err("invalid_link");
+            }
+            Ok(LinkKind::Mailto)
+        }
+        "file" => {
+            if url.path().is_empty()
+                || url
+                    .host_str()
+                    .is_some_and(|host| !host.is_empty() && host != "localhost")
+            {
+                return Err("invalid_link");
+            }
+            Ok(LinkKind::File)
+        }
+        _ => Err("unsupported_scheme"),
+    }
+}
+
+/// Run an opener only after link validation. The closure makes the policy
+/// usable by any native opener without changing an existing public API.
+pub fn open_link_with(
+    value: &str,
+    open: impl FnOnce(&str) -> Result<(), &'static str>,
+) -> Result<(), &'static str> {
+    validate_link(value)?;
+    open(value)
+}
 
 #[derive(Serialize)]
 pub struct Status {
@@ -136,6 +240,18 @@ impl Session {
         self.selected = Some(path);
         self.key = None;
         Ok(())
+    }
+
+    /// Strict entry point for a path which has not already been validated by
+    /// the native picker. `known` is the trusted list of vault paths.
+    pub fn select_vault_strict(
+        &mut self,
+        path: PathBuf,
+        origin: VaultPathOrigin,
+        known: &[PathBuf],
+    ) -> Result<(), &'static str> {
+        let path = validate_vault_path(&path, origin, known)?;
+        self.select_vault(path)
     }
 
     pub fn select_key(&mut self, path: PathBuf) -> Result<(), &'static str> {
@@ -448,6 +564,130 @@ mod tests {
         let mut vault = synthetic();
         vault.root.entries[0].fields[0].protected = true;
         assert_eq!(summarize(&vault.root).entries[0].title, "(untitled)");
+    }
+
+    struct PolicyDir(PathBuf);
+
+    impl PolicyDir {
+        fn new() -> Self {
+            static NEXT: std::sync::atomic::AtomicU64 =
+                std::sync::atomic::AtomicU64::new(0);
+            loop {
+                let path = std::env::temp_dir().join(format!(
+                    "keeweb-path-policy-{}-{}",
+                    std::process::id(),
+                    NEXT.fetch_add(1, Ordering::Relaxed)
+                ));
+                match fs::create_dir(&path) {
+                    Ok(()) => return Self(path),
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(error) => panic!("synthetic policy directory: {error}"),
+                }
+            }
+        }
+    }
+
+    impl Drop for PolicyDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn strict_vault_path_policy_rejects_front_and_unknown_paths_without_writes() {
+        let dir = PolicyDir::new();
+        let known = dir.0.join("known.kdbx");
+        let outside = dir.0.join("outside.kdbx");
+        fs::write(&known, b"known synthetic vault").unwrap();
+        fs::write(&outside, b"outside synthetic vault").unwrap();
+        let before = fs::read_dir(&dir.0).unwrap().count();
+
+        let mut session = Session::default();
+        assert_eq!(
+            session.select_vault_strict(
+                outside.clone(),
+                VaultPathOrigin::Known,
+                &[known.clone()],
+            ),
+            Err("invalid_input")
+        );
+        assert_eq!(
+            session.select_vault_strict(
+                outside.clone(),
+                VaultPathOrigin::Front,
+                &[known.clone(), outside.clone()],
+            ),
+            Err("invalid_input")
+        );
+        let missing = dir.0.join("missing.kdbx");
+        assert_eq!(
+            session.select_vault_strict(missing.clone(), VaultPathOrigin::Native, &[]),
+            Err("invalid_input")
+        );
+        assert!(!missing.exists());
+        assert_eq!(fs::read(&outside).unwrap(), b"outside synthetic vault");
+        assert_eq!(fs::read_dir(&dir.0).unwrap().count(), before);
+
+        session
+            .select_vault_strict(known.clone(), VaultPathOrigin::Known, &[known.clone()])
+            .unwrap();
+        assert_eq!(
+            validate_vault_path(&known, VaultPathOrigin::Native, &[]),
+            Ok(fs::canonicalize(&known).unwrap())
+        );
+    }
+
+    #[test]
+    fn links_are_validated_before_the_native_opener() {
+        for (value, kind) in [
+            ("https://example.com/synthetic", LinkKind::Https),
+            ("http://example.com/synthetic", LinkKind::Http),
+            ("mailto:synthetic@example.com", LinkKind::Mailto),
+            ("file:///tmp/synthetic.txt", LinkKind::File),
+        ] {
+            assert_eq!(validate_link(value), Ok(kind));
+        }
+        for value in [
+            "javascript:alert(1)",
+            "ftp://example.com/synthetic",
+            "https://user:secret@example.com/",
+            "file://remote.example/synthetic",
+            "mailto:",
+            "https://example.com/\n",
+        ] {
+            assert!(validate_link(value).is_err(), "{value}");
+        }
+
+        let mut opened = 0;
+        open_link_with("https://example.com/synthetic", |value| {
+            assert_eq!(value, "https://example.com/synthetic");
+            opened += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(opened, 1);
+        let result = open_link_with("javascript:alert(1)", |_| {
+            opened += 1;
+            Ok(())
+        });
+        assert_eq!(result, Err("unsupported_scheme"));
+        assert_eq!(opened, 1);
+    }
+
+    #[test]
+    fn policy_errors_do_not_echo_paths_or_vault_data() {
+        let dir = PolicyDir::new();
+        let path = dir.0.join("private-vault-name.kdbx");
+        fs::write(&path, b"private-vault-content").unwrap();
+        let path_text = path.to_string_lossy().into_owned();
+        let error = validate_vault_path(&path, VaultPathOrigin::Front, &[]).unwrap_err();
+        assert_eq!(error, "invalid_input");
+        assert!(!error.contains(path_text.as_str()));
+        assert!(!error.contains("private-vault-content"));
+
+        let error = validate_link("javascript:private-vault-content").unwrap_err();
+        assert_eq!(error, "unsupported_scheme");
+        assert!(!error.contains("private-vault-content"));
     }
 
     #[test]

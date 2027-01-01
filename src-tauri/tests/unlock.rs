@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use keeweb_desktop::edit::{Change, Edit, FieldName};
-use keeweb_desktop::session::Session;
+use keeweb_desktop::session::{
+    open_link_with, validate_link, validate_vault_path, LinkKind, Session, VaultPathOrigin,
+};
 use vault_core::ReadLimits;
 use vault_storage::FileLease;
 use zeroize::Zeroizing;
@@ -205,4 +207,106 @@ fn failed_save_on_real_unlocked_fixture_keeps_dirty_state_and_lease() {
     session.unlock(password(PASSWORD)).unwrap();
     assert_eq!(session.search("Synthetic example").unwrap(), vec![id]);
     session.lock(false).unwrap();
+}
+
+#[test]
+fn strict_path_policy_rejects_untrusted_paths_without_writes() {
+    let dir = TestDir::new();
+    let known = dir.0.join("known.kdbx");
+    let outside = dir.0.join("outside.kdbx");
+    fs::write(&known, b"known synthetic vault").unwrap();
+    fs::write(&outside, b"outside synthetic vault").unwrap();
+    let before = fs::read_dir(&dir.0).unwrap().count();
+
+    let mut session = Session::default();
+    assert_eq!(
+        session.select_vault_strict(
+            outside.clone(),
+            VaultPathOrigin::Front,
+            &[known.clone(), outside.clone()],
+        ),
+        Err("invalid_input")
+    );
+    assert_eq!(
+        session.select_vault_strict(
+            outside.clone(),
+            VaultPathOrigin::Known,
+            &[known.clone()],
+        ),
+        Err("invalid_input")
+    );
+    let missing = dir.0.join("missing.kdbx");
+    assert_eq!(
+        session.select_vault_strict(missing.clone(), VaultPathOrigin::Native, &[]),
+        Err("invalid_input")
+    );
+    assert!(!missing.exists());
+    assert_eq!(fs::read(&outside).unwrap(), b"outside synthetic vault");
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), before);
+
+    session
+        .select_vault_strict(known.clone(), VaultPathOrigin::Known, &[known.clone()])
+        .unwrap();
+    let mut native = Session::default();
+    native
+        .select_vault_strict(outside, VaultPathOrigin::Native, &[])
+        .unwrap();
+    assert_eq!(
+        validate_vault_path(&known, VaultPathOrigin::Native, &[]),
+        Ok(fs::canonicalize(&known).unwrap())
+    );
+}
+
+#[test]
+fn link_policy_validates_before_opening() {
+    for (value, kind) in [
+        ("http://example.com/synthetic", LinkKind::Http),
+        ("https://example.com/synthetic", LinkKind::Https),
+        ("mailto:synthetic@example.com", LinkKind::Mailto),
+        ("file:///tmp/synthetic.txt", LinkKind::File),
+    ] {
+        assert_eq!(validate_link(value), Ok(kind));
+    }
+    for value in [
+        "ftp://example.com/synthetic",
+        "https://user:secret@example.com/",
+        "file://remote.example/synthetic",
+        "mailto:",
+        "https://example.com/\n",
+    ] {
+        assert!(validate_link(value).is_err(), "{value}");
+    }
+
+    let mut opened = 0;
+    open_link_with("https://example.com/synthetic", |value| {
+        assert_eq!(value, "https://example.com/synthetic");
+        opened += 1;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(opened, 1);
+    assert_eq!(
+        open_link_with("javascript:private-vault-content", |_| {
+            opened += 1;
+            Ok(())
+        }),
+        Err("unsupported_scheme")
+    );
+    assert_eq!(opened, 1);
+}
+
+#[test]
+fn path_policy_errors_are_redacted() {
+    let dir = TestDir::new();
+    let path = dir.0.join("private-vault-name.kdbx");
+    fs::write(&path, b"private-vault-content").unwrap();
+    let path_text = path.to_string_lossy().into_owned();
+    let error = validate_vault_path(&path, VaultPathOrigin::Front, &[]).unwrap_err();
+    assert_eq!(error, "invalid_input");
+    assert!(!error.contains(path_text.as_str()));
+    assert!(!error.contains("private-vault-content"));
+
+    let error = validate_link("javascript:private-vault-content").unwrap_err();
+    assert_eq!(error, "unsupported_scheme");
+    assert!(!error.contains("private-vault-content"));
 }
