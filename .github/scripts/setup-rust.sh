@@ -21,6 +21,15 @@ export PATH="$HOME/.cargo/bin:$PATH"
 if [[ -n "${GITHUB_PATH:-}" ]]; then
   echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 fi
+# The runner work volume is capped at 2 GiB and the pod is evicted beyond it, so
+# build in the container filesystem (10 GiB) and keep only line tables.
+if [[ -n "${GITHUB_ENV:-}" ]]; then
+  {
+    echo "CARGO_TARGET_DIR=$HOME/cargo-target"
+    echo "CARGO_PROFILE_DEV_DEBUG=line-tables-only"
+    echo "CARGO_INCREMENTAL=0"
+  } >> "$GITHUB_ENV"
+fi
 
 if ! command -v rustup > /dev/null; then
   tmp=$(mktemp -d)

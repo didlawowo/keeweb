@@ -54,6 +54,9 @@ jobs:
         run: node fixtures/verify.cjs
       - name: Test
         run: cargo test --workspace --locked
+      - name: Report build disk usage
+        if: ${{ !cancelled() }}
+        run: du -sh "$CARGO_TARGET_DIR" "$GITHUB_WORKSPACE"
 
   dependency-policy:
     runs-on: arc-runner-keeweb
