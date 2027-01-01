@@ -13,7 +13,8 @@ Faits vérifiés dans la documentation Chrome (2026-11-30) :
   Chrome → host ;
 - le premier argument du host est l'origine de l'appelant, `chrome-extension://<id>`
   (ou avec un slash final, forme que Chrome peut transmettre) ;
-- le manifeste du host déclare `allowed_origins`, sans joker ;
+- le manifeste du host déclare `allowed_origins`, sans joker ; chaque origine y est
+  un motif d'URL et garde son slash final (`chrome-extension://<id>/`) ;
 - tout ce qui n'est pas du protocole va sur `stderr`, jamais sur `stdout` ;
 - sous Windows, le mode d'entrée/sortie doit être binaire (`O_BINARY`).
 
@@ -79,7 +80,7 @@ pas de saisie de secours.
   "description": "KeeWeb native host",
   "path": "/chemin/absolu/keeweb-native-host",
   "type": "stdio",
-  "allowed_origins": ["chrome-extension://<id-de-notre-extension>"]
+  "allowed_origins": ["chrome-extension://<id-de-notre-extension>/"]
 }
 ```
 
