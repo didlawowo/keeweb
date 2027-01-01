@@ -1,6 +1,6 @@
 # Product dependency policy (docs/rewrite/etude-bibliotheques.md).
 # Exceptions are limited to the exact versions in the integration lockfile.
-# Review date for the following baseline exceptions: 2027-01-01.
+# Review date for the following baseline exceptions: 2027-04-01.
 [graph]
 all-features = true
 
@@ -10,8 +10,9 @@ unsound = "all"
 ignore = [
     # 2026-12-01: keepass 0.18.5 requires chrono 0.4.45; this is a
     # non-maintenance advisory, not a vulnerability, with no fixed release.
-    # Revisit with the KDBX owner; expiration is enforced by cargo-deny.
-    { id = "RUSTSEC-2026-0543", reason = "2026-12-01: transitive chrono dependency of keepass; no fixed upgrade available; review with vault-core owner", expiry = "2027-01-01" },
+    # 2027-01-01: still required by keepass up to 0.19.0; extension to 2027-04-01
+    # approved by Chris. Expiration is enforced by cargo-deny.
+    { id = "RUSTSEC-2026-0543", reason = "2026-12-01: transitive chrono dependency of keepass; no fixed upgrade available; review with vault-core owner", expiry = "2027-04-01" },
 ]
 
 [licenses]
