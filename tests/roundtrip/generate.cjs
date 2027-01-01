@@ -56,8 +56,11 @@ const cases = {
     unknown_custom_data: base.replace('</Item>', '<VendorExtra>synthetic extra</VendorExtra></Item>'),
     lost_value: base.replace('</Entry>', '<AutoType><Enabled>True</Enabled><DataTransferObfuscation>99</DataTransferObfuscation></AutoType></Entry>'),
 };
-const output = process.argv[2];
-if (!output) throw new Error('explicit synthetic output directory required');
+// Without an argument, refresh the ignored directory read by the Rust tests.
+// An explicit directory is never overwritten.
+const explicit = process.argv[2];
+const output = explicit || path.join(__dirname, '../../fixtures/generated-roundtrip');
+if (!explicit) fs.mkdirSync(output, { recursive: true });
 for (const [name, xml] of Object.entries(cases)) {
-    fs.writeFileSync(path.join(output, name + '.kdbx'), wrap(xml), { flag: 'wx' });
+    fs.writeFileSync(path.join(output, name + '.kdbx'), wrap(xml), { flag: explicit ? 'wx' : 'w' });
 }

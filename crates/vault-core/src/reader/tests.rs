@@ -1,6 +1,6 @@
 use super::*;
 use keepass::{config::KdfConfig, db::Value};
-use std::{fs, path::PathBuf, process::Command};
+use std::{fs, path::PathBuf};
 
 const PASSWORD: &str = "synthetic-fixture-only";
 
@@ -126,45 +126,20 @@ fn authenticated_corruption_is_rejected() -> Result<(), Box<dyn std::error::Erro
     Ok(())
 }
 
-// The existing CI generates T1 fixtures after cargo test. Generate them here
-// if absent, using the unchanged T1 generator. This test intentionally fails
-// if tooling is missing rather than silently skipping coverage.
+// Tests never start npm or node: missing fixtures are an explicit failure, not
+// a silent skip.
 fn t1_fixtures() -> Result<PathBuf, Box<dyn std::error::Error>> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let generated = root.join("fixtures/generated");
-    if ["3.1", "4.0", "4.1"]
-        .iter()
-        .all(|v| generated.join(format!("synthetic-{v}.kdbx")).is_file())
-    {
-        return Ok(generated);
-    }
-    let status = Command::new("npm")
-        .current_dir(&root)
-        .args([
-            "install",
-            "--prefix",
-            "fixtures",
-            "--ignore-scripts",
-            "--no-package-lock",
-            "--no-audit",
-            "--no-fund",
-        ])
-        .env("GIT_CONFIG_COUNT", "2")
-        .env("GIT_CONFIG_KEY_0", "url.https://github.com/.insteadOf")
-        .env("GIT_CONFIG_VALUE_0", "ssh://git@github.com/")
-        .env("GIT_CONFIG_KEY_1", "url.https://github.com/.insteadOf")
-        .env("GIT_CONFIG_VALUE_1", "git@github.com:")
-        .status()?;
-    if !status.success() {
-        return Err("synthetic fixture dependency installation failed".into());
-    }
-    if !Command::new("node")
-        .current_dir(&root)
-        .arg("fixtures/generate.cjs")
-        .status()?
-        .success()
-    {
-        return Err("synthetic fixture generation failed".into());
+    let generated = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/generated");
+    for version in ["3.1", "4.0", "4.1"] {
+        if !generated
+            .join(format!("synthetic-{version}.kdbx"))
+            .is_file()
+        {
+            return Err(format!(
+                "synthetic-{version}.kdbx is missing: run `node fixtures/generate.cjs` (see fixtures/README.md)"
+            )
+            .into());
+        }
     }
     Ok(generated)
 }

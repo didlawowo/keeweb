@@ -51,7 +51,7 @@ from ui/. Native GUI recipe not executed. The integration target
 `cargo test -p keeweb-desktop --test unlock --locked -- --nocapture` opens
 fixture copies, checks serialization, lease contention/release, invalid
 credentials, oversized vault/key files and failed-save dirty-state retention.
-Missing generated fixture prints an explicit SKIP; generate it before running.
+A missing generated fixture fails the test; generate it before running.
 `cargo test -p keeweb-desktop --test save --locked` uses the T16 synthetic
 fixture generator and checks ordered CRUD, protection, history, second save,
 renewed lease, XML loss, missing field and dirty idle save.

@@ -9,7 +9,13 @@ Run from the repository root with Node.js 22, npm and Git:
 npm install --prefix fixtures --ignore-scripts --no-package-lock --no-audit --no-fund
 node fixtures/generate.cjs
 node fixtures/verify.cjs
+node tests/roundtrip/generate.cjs
 ```
+
+Run these commands before `cargo test`: the Rust tests never start npm or node,
+and fail with a pointer to this file when a fixture is missing. The last command
+needs no npm package and writes the round-trip vaults to
+`fixtures/generated-roundtrip/`, also ignored by Git.
 
 The exact `kdbxweb@2.0.4` version is the library declared in the original
 KeeWeb reference. Its two upstream Git dependencies are pinned by commit in its
