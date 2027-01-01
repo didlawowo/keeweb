@@ -1,0 +1,4 @@
+# Les règles par défaut de gitleaks restent actives.
+# Toute exception doit être explicite, justifiée et revue.
+[extend]
+useDefault = true
