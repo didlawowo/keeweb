@@ -196,10 +196,7 @@ fn xml_char_is_valid(c: char) -> bool {
 }
 
 fn validate_name(name: &str) -> Result<(), WriteError> {
-    if !name.is_empty()
-        && !name.chars().all(|c| c == ' ')
-        && name.chars().all(xml_char_is_valid)
-    {
+    if !name.is_empty() && !name.chars().all(|c| c == ' ') && name.chars().all(xml_char_is_valid) {
         Ok(())
     } else {
         Err(WriteError::InvalidInput)
