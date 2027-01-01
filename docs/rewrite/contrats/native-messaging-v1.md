@@ -11,7 +11,8 @@ Faits vérifiés dans la documentation Chrome (2026-11-30) :
 - chaque message : JSON UTF-8 précédé de sa longueur sur 32 bits en ordre natif ;
 - **maximum 1 Mio** pour un message host → Chrome, **maximum 64 Mio** pour un message
   Chrome → host ;
-- le premier argument du host est l'origine de l'appelant, `chrome-extension://<id>` ;
+- le premier argument du host est l'origine de l'appelant, `chrome-extension://<id>`
+  (ou avec un slash final, forme que Chrome peut transmettre) ;
 - le manifeste du host déclare `allowed_origins`, sans joker ;
 - tout ce qui n'est pas du protocole va sur `stderr`, jamais sur `stdout` ;
 - sous Windows, le mode d'entrée/sortie doit être binaire (`O_BINARY`).
@@ -51,8 +52,10 @@ pas de saisie de secours.
 
 ## Vérifications côté host
 
-1. Le premier argument correspond à une origine déclarée dans `allowed_origins`
-   (comparaison exacte, `chrome-extension://<id>`).
+1. Le premier argument correspond à une origine déclarée dans `allowed_origins`.
+   La comparaison porte sur l'identité canonique `chrome-extension://<id>` :
+   un seul slash final optionnel est ignoré des deux côtés, sans accepter de
+   chemin, de requête, de fragment ou de joker.
 2. La trame respecte la borne, le JSON est valide, `v` vaut 1, `op` est connue.
 3. Le `payload` correspond au schéma de l'opération : pas de champ inconnu, types
    exacts, chaînes bornées (origine ≤ 2 048 octets, `entry_id` ≤ 128).
@@ -85,7 +88,6 @@ des underscores et des points : Chrome rejette le tiret (vérifié sur la
 documentation Chrome, 2026-12-02). Le nom retenu est donc `com.dc_tech.keeweb`,
 et non `com.dc-tech.keeweb` ; l'identifiant Tauri et les services du trousseau
 gardent leur tiret, sans rapport avec cette contrainte.
-
 
 L'identifiant de l'extension est figé au moment de la publication et documenté dans
 `extension/chrome` (P5). Aucune autre origine n'est acceptée, y compris une version
