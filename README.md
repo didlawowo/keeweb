@@ -30,11 +30,12 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-Les tests du parseur utilisent des coffres synthétiques. Pour les générer :
+Les tests utilisent des coffres synthétiques, à générer avant `cargo test` :
 
 ```sh
 npm install --prefix fixtures --ignore-scripts --no-package-lock --no-audit --no-fund
 node fixtures/generate.cjs
+node tests/roundtrip/generate.cjs
 ```
 
 Détail dans [`fixtures/README.md`](fixtures/README.md). Aucun coffre réel ne sert de

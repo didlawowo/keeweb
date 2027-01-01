@@ -32,20 +32,14 @@ impl TestDir {
         }
     }
 
-    fn fixture(&self) -> Option<PathBuf> {
+    fn fixture(&self) -> PathBuf {
         let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../fixtures/generated/synthetic-4.1.kdbx");
-        match fs::metadata(&source) {
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                eprintln!("SKIP: synthetic-4.1.kdbx absent; run node fixtures/generate.cjs");
-                return None;
-            }
-            Err(error) => panic!("synthetic fixture metadata: {error}"),
-        }
         let target = self.0.join("synthetic.kdbx");
-        fs::copy(source, &target).unwrap();
-        Some(target)
+        fs::copy(source, &target).expect(
+            "synthetic-4.1.kdbx unavailable: run `node fixtures/generate.cjs` (see fixtures/README.md)",
+        );
+        target
     }
 }
 
@@ -78,9 +72,7 @@ fn assert_locked(session: &Session) {
 #[test]
 fn unlock_real_fixture_redacts_projection_and_releases_lease() {
     let dir = TestDir::new();
-    let Some(path) = dir.fixture() else {
-        return;
-    };
+    let path = dir.fixture();
     let mut session = selected(path.clone());
     session.unlock(password(PASSWORD)).unwrap();
     assert!(session.is_active());
@@ -119,9 +111,7 @@ fn unlock_real_fixture_redacts_projection_and_releases_lease() {
 #[test]
 fn wrong_password_is_redacted_and_releases_lease() {
     let dir = TestDir::new();
-    let Some(path) = dir.fixture() else {
-        return;
-    };
+    let path = dir.fixture();
     let mut session = selected(path.clone());
     assert_eq!(
         session.unlock(password("wrong-synthetic-password")),
@@ -147,9 +137,7 @@ fn oversized_vault_is_rejected_without_loading() {
 #[test]
 fn oversized_keyfile_is_rejected_and_releases_vault_lease() {
     let dir = TestDir::new();
-    let Some(path) = dir.fixture() else {
-        return;
-    };
+    let path = dir.fixture();
     let key = dir.0.join("oversized.key");
     File::create(&key)
         .unwrap()
@@ -165,9 +153,7 @@ fn oversized_keyfile_is_rejected_and_releases_vault_lease() {
 #[test]
 fn valid_bounded_keyfile_is_used_for_authentication() {
     let dir = TestDir::new();
-    let Some(path) = dir.fixture() else {
-        return;
-    };
+    let path = dir.fixture();
     let key = dir.0.join("synthetic.key");
     fs::write(&key, [42_u8; 32]).unwrap();
     let mut session = selected(path.clone());
@@ -187,9 +173,7 @@ fn valid_bounded_keyfile_is_used_for_authentication() {
 #[test]
 fn failed_save_on_real_unlocked_fixture_keeps_dirty_state_and_lease() {
     let dir = TestDir::new();
-    let Some(path) = dir.fixture() else {
-        return;
-    };
+    let path = dir.fixture();
     let mut session = selected(path.clone());
     session.unlock(password(PASSWORD)).unwrap();
     let id = session.search("Synthetic example").unwrap()[0];
