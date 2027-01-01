@@ -1,7 +1,7 @@
 //! In-memory edits against vault-core. Persistence is deliberately external.
 
 use serde::{Deserialize, Deserializer, Serialize};
-use vault_core::{Entry, EntryId, Field, Group, GroupId, PatchOp, VaultPatch};
+use vault_core::{is_storable_value, Entry, EntryId, Field, Group, GroupId, PatchOp, VaultPatch};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::session::scrub_entry;
@@ -102,39 +102,6 @@ pub enum Edit {
     },
 }
 
-fn xml_char_is_valid(c: char) -> bool {
-    matches!(c, '\t' | '\n' | '\r')
-        || ('\u{20}'..='\u{d7ff}').contains(&c)
-        || ('\u{e000}'..='\u{fffd}').contains(&c)
-        || ('\u{10000}'..='\u{10ffff}').contains(&c)
-}
-
-fn validate_name(name: &str) -> Result<(), &'static str> {
-    if !name.is_empty() && !name.chars().all(|c| c == ' ') && name.chars().all(xml_char_is_valid) {
-        Ok(())
-    } else {
-        Err("invalid_input")
-    }
-}
-
-fn validate_value(value: &str, protected: bool) -> Result<(), &'static str> {
-    if !value.chars().all(xml_char_is_valid)
-        || protected && value.contains('\u{fffd}')
-        || !protected && !value.is_empty() && value.chars().all(|c| c == ' ')
-    {
-        return Err("invalid_input");
-    }
-    Ok(())
-}
-
-fn validate_group_names(group: &Group) -> Result<(), &'static str> {
-    validate_name(&group.name)?;
-    for child in &group.groups {
-        validate_group_names(child)?;
-    }
-    Ok(())
-}
-
 fn validate(changes: &[Change]) -> Result<(), &'static str> {
     if changes.is_empty() || changes.len() > 6 {
         return Err("invalid_input");
@@ -147,8 +114,6 @@ fn validate(changes: &[Change]) -> Result<(), &'static str> {
         {
             return Err("invalid_input");
         }
-        validate_name(change.field.name())?;
-        validate_value(&change.value, change.field.protected())?;
     }
     Ok(())
 }
@@ -210,14 +175,16 @@ pub fn apply(root: &mut Group, edit: Edit) -> Result<(), &'static str> {
     match edit {
         Edit::Create { group, id, changes } => {
             validate(&changes)?;
-            for change in &changes {
-                validate_value(&change.value, change.field.protected())?;
+            if changes
+                .iter()
+                .any(|change| !is_storable_value(&change.value, change.field.protected()))
+            {
+                return Err("unsupported_value");
             }
             if id == [0; 16] || contains_id(root, id) {
                 return Err("invalid_input");
             }
             let target = group_mut(root, group).ok_or("not_found")?;
-            validate_group_names(target)?;
             let mut entry = Entry {
                 id,
                 fields: vec![],
@@ -236,7 +203,9 @@ pub fn apply(root: &mut Group, edit: Edit) -> Result<(), &'static str> {
                     .iter()
                     .find(|field| field.name == change.field.name())
                     .map_or(change.field.protected(), |field| field.protected);
-                validate_value(&change.value, protected)?;
+                if !is_storable_value(&change.value, protected) {
+                    return Err("unsupported_value");
+                }
             }
             // T16 preserves the existing field protection and cannot upgrade
             // an unprotected secret. Never present such an edit as protected.

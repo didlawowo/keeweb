@@ -176,7 +176,6 @@ fn prepare_changes(
     // Reuse T2's input framing and model bounds before parsing the full
     // representation. T2's upstream decompression limitation still applies.
     let original = read(source, key.clone(), limits).map_err(WriteError::Read)?;
-    validate_group_names(&original.root)?;
     if lossy_protected_group(&original.root) {
         return Err(WriteError::XmlLoss(
             "Entry/String/Value (ambiguous protected UTF-8)".into(),
@@ -195,33 +194,26 @@ fn xml_char_is_valid(c: char) -> bool {
         || ('\u{10000}'..='\u{10ffff}').contains(&c)
 }
 
-fn validate_name(name: &str) -> Result<(), WriteError> {
-    if !name.is_empty() && !name.chars().all(|c| c == ' ') && name.chars().all(xml_char_is_valid) {
-        Ok(())
-    } else {
-        Err(WriteError::InvalidInput)
-    }
-}
-
-fn validate_value(value: &str, protected: bool) -> Result<(), WriteError> {
-    if !value.chars().all(xml_char_is_valid)
-        || protected && value.contains('\u{fffd}')
-        || !protected && !value.is_empty() && value.chars().all(|c| c == ' ')
-    {
-        return Err(WriteError::InvalidInput);
-    }
-    Ok(())
+/// Whether a field value survives a KDBX write and the next one.
+///
+/// XML 1.0 forbids most control characters. The backend drops an unprotected
+/// value made only of whitespace, and U+FFFD in a protected value cannot be
+/// told apart from a decoding loss.
+pub fn is_storable_value(value: &str, protected: bool) -> bool {
+    value.chars().all(xml_char_is_valid)
+        && if protected {
+            !value.contains('\u{fffd}')
+        } else {
+            value.is_empty() || !value.trim().is_empty()
+        }
 }
 
 fn validate_field(name: &str, value: &str, protected: bool) -> Result<(), WriteError> {
-    validate_name(name)?;
-    validate_value(value, protected)
-}
-
-fn validate_group_names(group: &crate::Group) -> Result<(), WriteError> {
-    validate_name(&group.name)?;
-    for child in &group.groups {
-        validate_group_names(child)?;
+    if name.trim().is_empty()
+        || !name.chars().all(xml_char_is_valid)
+        || !is_storable_value(value, protected)
+    {
+        return Err(WriteError::InvalidInput);
     }
     Ok(())
 }

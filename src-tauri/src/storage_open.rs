@@ -124,6 +124,7 @@ fn write_error(error: WriteError) -> &'static str {
         WriteError::MissingField => "not_found",
         WriteError::UnsupportedVersion => "unsupported_write",
         WriteError::Read(error) => read_error(error),
+        WriteError::InvalidInput => "unsupported_value",
         WriteError::Io => "storage_io",
         WriteError::Encoding | WriteError::Verification => "verification_failed",
     }

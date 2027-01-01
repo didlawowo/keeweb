@@ -114,6 +114,7 @@ function report(error) {
         unsupported_edit: 'This field protection cannot be changed safely.',
         publication_uncertain: 'Publication or durability could not be verified. The file may have changed; the session is frozen. Reopen to inspect.',
         lease_unavailable: 'The replacement was published but its lock could not be renewed. The session is frozen. Reopen to inspect.',
+        unsupported_value: 'This value cannot be saved: it contains only blank characters, or a character the vault format does not support.',
         invalid_input: 'Invalid input, unreadable file, size limit exceeded, or unsupported TOTP configuration.',
         invalid_vault: 'Invalid or unsupported vault format.',
         invalid_credentials: 'Unable to authenticate the vault. Credentials may be incorrect or the vault may be damaged.',

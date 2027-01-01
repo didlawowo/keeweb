@@ -263,6 +263,21 @@ fn fields_absent_from_the_entry_are_added_on_save() {
 }
 
 #[test]
+fn unstorable_value_is_refused_and_the_session_still_saves() {
+    let dir = TestDir::with_fixtures();
+    let path = dir.0.join("patch.kdbx");
+    let id = read_model(&path).root.entries[0].id;
+    let mut session = open(&path);
+    for value in ["   ", "\n", "bad\u{1}"] {
+        let changes = vec![change(FieldName::Notes, value)];
+        let refused = session.edit(Edit::Update { id, changes });
+        assert_eq!(refused, Err("unsupported_value"));
+    }
+    update(&mut session, id, FieldName::Notes, " a\r\n<b> ");
+    session.save().unwrap();
+}
+
+#[test]
 fn dirty_idle_can_save_then_releases_lease() {
     let dir = TestDir::with_fixtures();
     let path = dir.0.join("patch.kdbx");

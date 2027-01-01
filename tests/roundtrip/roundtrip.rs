@@ -607,6 +607,9 @@ fn invalid_patch_input_is_refused_without_touching_the_vault(
     let new_id = [0x75; 16];
     let invalid_values = [
         ("   ", false),
+        ("\t", false),
+        ("\r\n", false),
+        ("\u{a0}", false),
         ("bad\u{1}value", false),
         ("bad\u{fffd}value", true),
     ];
