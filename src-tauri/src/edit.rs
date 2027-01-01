@@ -1,7 +1,7 @@
 //! In-memory edits against vault-core. Persistence is deliberately external.
 
 use serde::{Deserialize, Deserializer, Serialize};
-use vault_core::{Entry, EntryId, Field, Group, GroupId, PatchOp, VaultPatch};
+use vault_core::{is_storable_value, Entry, EntryId, Field, Group, GroupId, PatchOp, VaultPatch};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::session::scrub_entry;
@@ -66,13 +66,17 @@ impl Request {
     pub fn into_edit(self) -> Result<Edit, &'static str> {
         Ok(match self {
             Self::Create { group, changes } => {
+                validate(&changes)?;
                 let mut id = [0; 16];
                 getrandom::fill(&mut id).map_err(|_| "entropy_unavailable")?;
                 id[6] = (id[6] & 15) | 64;
                 id[8] = (id[8] & 63) | 128;
                 Edit::Create { group, id, changes }
             }
-            Self::Update { id, changes } => Edit::Update { id, changes },
+            Self::Update { id, changes } => {
+                validate(&changes)?;
+                Edit::Update { id, changes }
+            }
             Self::Delete {
                 id,
                 confirmed: true,
@@ -171,6 +175,12 @@ pub fn apply(root: &mut Group, edit: Edit) -> Result<(), &'static str> {
     match edit {
         Edit::Create { group, id, changes } => {
             validate(&changes)?;
+            if changes
+                .iter()
+                .any(|change| !is_storable_value(&change.value, change.field.protected()))
+            {
+                return Err("unsupported_value");
+            }
             if id == [0; 16] || contains_id(root, id) {
                 return Err("invalid_input");
             }
@@ -187,6 +197,16 @@ pub fn apply(root: &mut Group, edit: Edit) -> Result<(), &'static str> {
         Edit::Update { id, changes } => {
             validate(&changes)?;
             let entry = entry_mut(root, id).ok_or("not_found")?;
+            for change in &changes {
+                let protected = entry
+                    .fields
+                    .iter()
+                    .find(|field| field.name == change.field.name())
+                    .map_or(change.field.protected(), |field| field.protected);
+                if !is_storable_value(&change.value, protected) {
+                    return Err("unsupported_value");
+                }
+            }
             // T16 preserves the existing field protection and cannot upgrade
             // an unprotected secret. Never present such an edit as protected.
             if changes.iter().any(|change| {

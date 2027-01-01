@@ -28,6 +28,8 @@ pub enum WriteError {
     MissingField,
     Encoding,
     Verification,
+    /// An edit contains input that the KDBX/XML representation cannot preserve.
+    InvalidInput,
     /// A structural XML path (names only, never field values).
     XmlLoss(String),
     Io,
@@ -41,6 +43,7 @@ impl std::fmt::Display for WriteError {
             Self::MissingField => "KDBX edit target not found",
             Self::Encoding => "KDBX encoding failed",
             Self::Verification => "KDBX verification failed",
+            Self::InvalidInput => "KDBX edit contains input that cannot be preserved",
             Self::XmlLoss(path) => return write!(f, "KDBX XML cannot be preserved: {path}"),
             Self::Io => "KDBX temporary file error",
         })
@@ -184,6 +187,37 @@ fn prepare_changes(
     Candidate::stage(destination, &bytes)
 }
 
+fn xml_char_is_valid(c: char) -> bool {
+    matches!(c, '\t' | '\n' | '\r')
+        || ('\u{20}'..='\u{d7ff}').contains(&c)
+        || ('\u{e000}'..='\u{fffd}').contains(&c)
+        || ('\u{10000}'..='\u{10ffff}').contains(&c)
+}
+
+/// Whether a field value survives a KDBX write and the next one.
+///
+/// XML 1.0 forbids most control characters. The backend drops an unprotected
+/// value made only of whitespace, and U+FFFD in a protected value cannot be
+/// told apart from a decoding loss.
+pub fn is_storable_value(value: &str, protected: bool) -> bool {
+    value.chars().all(xml_char_is_valid)
+        && if protected {
+            !value.contains('\u{fffd}')
+        } else {
+            value.is_empty() || !value.trim().is_empty()
+        }
+}
+
+fn validate_field(name: &str, value: &str, protected: bool) -> Result<(), WriteError> {
+    if name.trim().is_empty()
+        || !name.chars().all(xml_char_is_valid)
+        || !is_storable_value(value, protected)
+    {
+        return Err(WriteError::InvalidInput);
+    }
+    Ok(())
+}
+
 fn lossy_protected_entry(entry: &crate::Entry) -> bool {
     entry
         .fields
@@ -216,6 +250,7 @@ fn update_field(
         .get(edit.name)
         .ok_or(WriteError::MissingField)?
         .is_protected();
+    validate_field(edit.name, edit.value, protected)?;
     if protected {
         entry.set_protected(edit.name, edit.value);
     } else {

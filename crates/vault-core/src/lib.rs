@@ -12,5 +12,6 @@ pub use keepass::DatabaseKey;
 pub use model::{Attachment, Entry, EntryId, Field, Group, GroupId, Vault};
 pub use reader::{open, read};
 pub use writer::{
-    Candidate, FieldEdit, KeepassWriter, PatchOp, VaultPatch, VaultWriter, WriteError,
+    is_storable_value, Candidate, FieldEdit, KeepassWriter, PatchOp, VaultPatch, VaultWriter,
+    WriteError,
 };
