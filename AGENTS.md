@@ -15,5 +15,4 @@
 
 ## Écarts assumés
 
-- CI sur runners hébergés par GitHub et non sur les runners internes, car le dépôt
-  est public : décision du 30 novembre 2026, voir `docs/rewrite/README.md`.
+Aucune exception déclarée.
