@@ -17,7 +17,9 @@ Le workspace racine (`Cargo.toml`) regroupe les crates suivantes :
 - `src-tauri` : application de bureau (`keeweb-desktop`), commandes Tauri et socket local.
 
 L'interface est dans `ui/`. `src-tauri/tauri.conf.json` utilise `ui/web` comme
-`frontendDist`; `ui/main.ts` contient le point d'entrée TypeScript.
+`frontendDist` : l'application charge `ui/web/main.js`. `ui/main.ts` en est la
+source typée ; aucune étape de build ne la compile, les deux fichiers se modifient
+ensemble.
 
 ## Frontières
 
