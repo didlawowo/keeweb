@@ -230,9 +230,17 @@ mod tests {
     #[test]
     fn exact_extension_origin() {
         let allowed = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
+        let with_slash = format!("{allowed}/");
         assert!(transport::allowed_origin(allowed, allowed));
+        assert!(transport::allowed_origin(&with_slash, allowed));
+        assert!(transport::allowed_origin(allowed, &with_slash));
+        assert!(transport::allowed_origin(&with_slash, &with_slash));
         assert!(!transport::allowed_origin("https://example.com", allowed));
-        assert!(!transport::allowed_origin(&format!("{allowed}/"), allowed));
+        assert!(!transport::allowed_origin(&format!("{allowed}//"), allowed));
+        assert!(!transport::allowed_origin(
+            &format!("{allowed}/path"),
+            allowed
+        ));
         assert!(!transport::allowed_origin("*", "*"));
     }
 }
