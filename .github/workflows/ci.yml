@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   workspace:
-    runs-on: ubuntu-24.04
+    runs-on: arc-runner-keeweb
     # L'installation des dépendances Tauri via apt varie de 1 à 7 minutes sur un
     # runner hébergé ; à 9 minutes le job était annulé avant les contrôles.
     timeout-minutes: 20
@@ -53,7 +53,7 @@ jobs:
         run: cargo test --workspace --locked
 
   dependency-policy:
-    runs-on: ubuntu-24.04
+    runs-on: arc-runner-keeweb
     timeout-minutes: 9
     steps:
       - name: Checkout
@@ -70,7 +70,7 @@ jobs:
         run: cargo deny --locked check
 
   sbom:
-    runs-on: ubuntu-24.04
+    runs-on: arc-runner-keeweb
     timeout-minutes: 9
     steps:
       - name: Checkout
@@ -93,7 +93,7 @@ jobs:
           if-no-files-found: error
 
   fuzz-smoke:
-    runs-on: ubuntu-24.04
+    runs-on: arc-runner-keeweb
     timeout-minutes: 9
     steps:
       - name: Checkout
