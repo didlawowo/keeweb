@@ -65,21 +65,17 @@ du code passe leurs contrôles.
   des sauvegardes, politique de mise à jour, et le niveau de compatibilité KDBX 3.1
   attendu.
 
-## Écart CI : runners hébergés
+## CI : runners internes
 
-Le workflow `Rust CI` tourne sur `ubuntu-24.04`, un runner GitHub-hosted, alors que la
-règle du socle impose un runner interne. Décision de Chris du 2026-11-30, motivée :
+Le workflow `Rust CI` tourne sur la file interne `arc-runner-keeweb`. Décision de Chris
+du 2027-01-01, qui remplace celle du 2026-11-30 (runners hébergés par GitHub).
 
-- le dépôt est **public** : les minutes de runner standard y sont gratuites, et le job
-  complet dure une vingtaine de secondes ;
-- un runner interne consomme des ressources du cluster et, les nœuds étant éteints une
-  partie du temps, laisserait les PR en file d'attente au lieu de les vérifier ;
-- le job ne manipule aucun secret : uniquement `GITHUB_TOKEN` en lecture.
-
-Conditions de retour à la règle : si le dépôt devient privé, si un job a besoin d'un
-runner plus gros ou d'un accès au cluster, ou si le temps de CI devient significatif.
-L'entrée `keeweb` dans `ci-dispatcher` reste alors le préalable, suivi du basculement de
-`runs-on`.
+- Le dépôt est **public** : la file est déclarée avec `visibility: public` et le profil
+  `public` dans `ci-dispatcher`, sans Docker ni identifiants internes, avec une sortie
+  réseau filtrée.
+- Si les nœuds du cluster sont éteints, les contrôles attendent en file : une PR sans
+  résultat n'est pas une PR verte.
+- Les jobs ne manipulent aucun secret : uniquement `GITHUB_TOKEN` en lecture.
 
 ## Fixtures synthétiques (définies ici, créées en P1)
 
