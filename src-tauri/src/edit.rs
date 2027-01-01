@@ -307,10 +307,13 @@ impl PreparedPatch {
                 }
                 Edit::Update { id, changes } => {
                     for change in changes {
-                        patch.0.update_field(
+                        // The entry may not have this field yet (an OTP, for
+                        // instance): add it with the protection shown in memory.
+                        patch.0.set_field(
                             *id,
                             change.field.name().into(),
                             change.value.to_string(),
+                            change.field.protected(),
                         );
                     }
                 }
@@ -325,7 +328,8 @@ impl Drop for PreparedPatch {
     fn drop(&mut self) {
         for op in &mut self.0.ops {
             match op {
-                PatchOp::UpdateField { name, value, .. } => {
+                PatchOp::UpdateField { name, value, .. }
+                | PatchOp::SetField { name, value, .. } => {
                     name.zeroize();
                     value.zeroize();
                 }
