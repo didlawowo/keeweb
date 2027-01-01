@@ -4,9 +4,7 @@ use std::collections::BTreeSet;
 
 use keepass::Database;
 
-use super::{
-    update_field, validate_field, validate_name, xml_guard::PatchGuard, FieldEdit, WriteError,
-};
+use super::{update_field, validate_field, xml_guard::PatchGuard, FieldEdit, WriteError};
 use crate::{EntryId, ReadError, ReadLimits};
 
 /// An ordered, all-or-nothing batch of entry operations.
