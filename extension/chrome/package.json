@@ -1,0 +1,16 @@
+{
+  "name": "keeweb-chrome",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "types": "tsc --noEmit",
+    "lint": "node lint.mjs",
+    "build": "node build.mjs",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "check": "npm run types && npm run lint && npm test"
+  },
+  "devDependencies": {
+    "typescript": "5.8.3"
+  }
+}
