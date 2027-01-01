@@ -1,0 +1,35 @@
+version: '3'
+
+tasks:
+  fmt:
+    desc: Formater le code Rust
+    cmds:
+      - cargo fmt --all
+
+  fmt:check:
+    desc: Vérifier le formatage Rust sans modifier les fichiers
+    cmds:
+      - cargo fmt --all -- --check
+
+  lint:
+    desc: Analyser le workspace Rust avec Clippy
+    cmds:
+      - cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  test:
+    desc: Lancer les tests du workspace Rust
+    cmds:
+      - cargo test --workspace --locked
+
+  build:
+    desc: Compiler le workspace Rust
+    cmds:
+      - cargo build --workspace --locked
+
+  ci:
+    desc: Pipeline CI local complet
+    cmds:
+      - task: fmt:check
+      - task: lint
+      - task: test
+      - task: build
