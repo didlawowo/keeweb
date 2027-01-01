@@ -178,16 +178,26 @@ fn export_for_keepassxc() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+// Cases written by tests/roundtrip/generate.cjs.
+const FIXTURES: [&str; 7] = [
+    "patch",
+    "patch_unknown",
+    "representable",
+    "unknown_element",
+    "unknown_attribute",
+    "unknown_custom_data",
+    "lost_value",
+];
+
 // Copy the pre-generated synthetic vaults: tests never start node themselves.
 fn copy_generated(dir: &TestDir) -> Result<(), Box<dyn std::error::Error>> {
     let source =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/generated-roundtrip");
-    let entries = fs::read_dir(source).map_err(|error| {
-        format!("round-trip fixtures unavailable ({error}): generate them first (see fixtures/README.md)")
-    })?;
-    for entry in entries {
-        let entry = entry?;
-        fs::copy(entry.path(), dir.0.join(entry.file_name()))?;
+    for name in FIXTURES {
+        let file = format!("{name}.kdbx");
+        fs::copy(source.join(&file), dir.0.join(&file)).map_err(|error| {
+            format!("{file} unavailable ({error}): run `node tests/roundtrip/generate.cjs` (see fixtures/README.md)")
+        })?;
     }
     Ok(())
 }

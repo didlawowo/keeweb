@@ -37,7 +37,7 @@ impl TestDir {
             .join("../fixtures/generated/synthetic-4.1.kdbx");
         let target = self.0.join("synthetic.kdbx");
         fs::copy(source, &target).expect(
-            "synthetic-4.1.kdbx unavailable: generate the fixtures first (see fixtures/README.md)",
+            "synthetic-4.1.kdbx unavailable: run `node fixtures/generate.cjs` (see fixtures/README.md)",
         );
         target
     }

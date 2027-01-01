@@ -136,7 +136,7 @@ fn t1_fixtures() -> Result<PathBuf, Box<dyn std::error::Error>> {
             .is_file()
         {
             return Err(format!(
-                "synthetic-{version}.kdbx is missing: generate the fixtures first (see fixtures/README.md)"
+                "synthetic-{version}.kdbx is missing: run `node fixtures/generate.cjs` (see fixtures/README.md)"
             )
             .into());
         }

@@ -13,6 +13,17 @@ use zeroize::Zeroizing;
 
 const PASSWORD: &str = "synthetic-fixture-only";
 
+// Cases written by tests/roundtrip/generate.cjs.
+const FIXTURES: [&str; 7] = [
+    "patch",
+    "patch_unknown",
+    "representable",
+    "unknown_element",
+    "unknown_attribute",
+    "unknown_custom_data",
+    "lost_value",
+];
+
 struct TestDir(PathBuf);
 
 impl TestDir {
@@ -32,12 +43,11 @@ impl TestDir {
         };
         let source =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fixtures/generated-roundtrip");
-        let entries = fs::read_dir(source).expect(
-            "round-trip fixtures unavailable: generate them first (see fixtures/README.md)",
-        );
-        for entry in entries {
-            let entry = entry.unwrap();
-            fs::copy(entry.path(), dir.0.join(entry.file_name())).unwrap();
+        for name in FIXTURES {
+            let file = format!("{name}.kdbx");
+            if let Err(error) = fs::copy(source.join(&file), dir.0.join(&file)) {
+                panic!("{file} unavailable ({error}): run `node tests/roundtrip/generate.cjs` (see fixtures/README.md)");
+            }
         }
         dir
     }
