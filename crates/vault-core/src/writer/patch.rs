@@ -61,6 +61,15 @@ pub enum PatchOp {
         name: String,
         value: String,
     },
+    /// Replace an existing field, or add it when the entry does not have it.
+    /// An existing field keeps its protection; `protected` applies to an
+    /// addition only.
+    SetField {
+        entry: EntryId,
+        name: String,
+        value: String,
+        protected: bool,
+    },
     /// Add a new entry to an existing group with the caller-supplied UUID.
     /// Each tuple contains (name, value, protected); names must be unique.
     CreateEntry {
@@ -76,6 +85,16 @@ impl VaultPatch {
     /// Append an update; validation is deferred until preparation.
     pub fn update_field(&mut self, entry: EntryId, name: String, value: String) {
         self.ops.push(PatchOp::UpdateField { entry, name, value });
+    }
+
+    /// Append an update that adds the field when the entry does not have it.
+    pub fn set_field(&mut self, entry: EntryId, name: String, value: String, protected: bool) {
+        self.ops.push(PatchOp::SetField {
+            entry,
+            name,
+            value,
+            protected,
+        });
     }
 
     /// Append a creation with the exact fields and protection flags supplied.
@@ -115,7 +134,9 @@ pub(super) fn check_limits(patch: &VaultPatch, limits: &ReadLimits) -> Result<()
     };
     for op in &patch.ops {
         match op {
-            PatchOp::UpdateField { name, value, .. } => account(name, value)?,
+            PatchOp::UpdateField { name, value, .. } | PatchOp::SetField { name, value, .. } => {
+                account(name, value)?
+            }
             PatchOp::CreateEntry { fields, .. } => {
                 let mut names = BTreeSet::new();
                 for (name, value, _) in fields {
@@ -152,6 +173,29 @@ pub(super) fn apply(
                     },
                     limits,
                 )?;
+                guard.apply(op, None)?;
+            }
+            PatchOp::SetField {
+                entry,
+                name,
+                value,
+                protected,
+            } => {
+                let id = db
+                    .iter_all_entries()
+                    .find(|candidate| candidate.id().uuid().as_bytes() == entry)
+                    .map(|candidate| candidate.id())
+                    .ok_or(WriteError::MissingField)?;
+                let mut target = db.entry_mut(id).ok_or(WriteError::MissingField)?;
+                let protected = target
+                    .fields
+                    .get(name)
+                    .map_or(*protected, |field| field.is_protected());
+                if protected {
+                    target.set_protected(name.as_str(), value.as_str());
+                } else {
+                    target.set_unprotected(name.as_str(), value.as_str());
+                }
                 guard.apply(op, None)?;
             }
             PatchOp::CreateEntry {

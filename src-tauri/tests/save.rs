@@ -229,23 +229,26 @@ fn xml_loss_preserves_bytes_dirty_journal_and_no_staging() {
 }
 
 #[test]
-fn missing_field_patch_is_not_published_and_stays_dirty() {
+fn fields_absent_from_the_entry_are_added_on_save() {
     let dir = TestDir::generate();
     let path = dir.0.join("patch.kdbx");
-    let original = fs::read(&path).unwrap();
     let before = fs::read_dir(&dir.0).unwrap().count();
     let mut session = open(&path);
     let id = session.search("Synthetic title").unwrap()[0];
-    // T16 can only replace an existing field. Notes is absent in this fixture.
-    update(
-        &mut session,
-        id,
-        FieldName::Notes,
-        "Unrepresentable addition",
-    );
-    assert_eq!(session.save(), Err("not_found"));
-    assert!(session.has_unsaved_changes());
-    assert!(fs::read(&path).unwrap() == original);
+    // Notes and otp are absent in this fixture.
+    update(&mut session, id, FieldName::Notes, "Added note");
+    update(&mut session, id, FieldName::Otp, "synthetic-otp");
+    session.save().unwrap();
+    assert!(!session.has_unsaved_changes());
+    let vault = read_model(&path);
+    let fields = &edit::entry(&vault.root, id).unwrap().fields;
+    let has = |name, value, protected| {
+        fields
+            .iter()
+            .any(|f| f.name == name && f.value == value && f.protected == protected)
+    };
+    assert!(has("Notes", "Added note", false));
+    assert!(has("otp", "synthetic-otp", true));
     dir.assert_no_staging(before);
 }
 
