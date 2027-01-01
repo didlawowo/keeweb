@@ -20,8 +20,8 @@ ordered verified patch, then publishes exclusively through replace_with.
 The source is renewed from the new exclusive lease and the journal cleared
 only after successful publication and byte-for-byte lease verification.
 No direct vault file opening or writing in product code.
-The writer supports KDBX 4.x, not 3.1, and updates existing fields only;
-unsupported field additions or protection changes are refused. XML loss
+The writer supports KDBX 4.x, not 3.1, and updates fields or adds
+missing ones; changing the protection of an existing field is not supported. XML loss
 and conflicts preserve edits and the original. Conflict checks use size,
 mtime and Unix inode/device before preparation and immediately before
 replacement; advisory locks and the rename/reacquire window cannot exclude
@@ -54,7 +54,7 @@ credentials, oversized vault/key files and failed-save dirty-state retention.
 Missing generated fixture prints an explicit SKIP; generate it before running.
 `cargo test -p keeweb-desktop --test save --locked` uses the T16 synthetic
 fixture generator and checks ordered CRUD, protection, history, second save,
-renewed lease, XML loss, missing field and dirty idle save.
+renewed lease, XML loss, added fields and dirty idle save.
 
 ## T14 — UX v1 (#37)
 

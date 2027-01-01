@@ -16,7 +16,7 @@ of groups and entries. Entry string/binary
 fields and custom data, custom icons and deleted objects are matched by their
 keys/UUIDs rather than map iteration order. Attribute ordering, entity spelling,
 indentation between elements and serializer-added defaults are not treated as
-data loss. Only the requested existing entry field may change. The encrypted
+data loss. Only the requested entry fields may change or be added. The encrypted
 inner stream changes on each save: the known protection flag's equivalent
 boolean spellings are normalized; known protected String/Value text is
 checked via the full reopened database's plaintext model rather than comparing
