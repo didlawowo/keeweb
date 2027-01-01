@@ -8,11 +8,18 @@ readonly RUSTUP_VERSION=1.29.4
 # Digest published at static.rust-lang.org/rustup/archive/<version>/x86_64-unknown-linux-gnu/
 readonly RUSTUP_SHA256=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
 
+if [[ $(uname -m) != x86_64 ]]; then
+  echo "setup-rust.sh only supports x86_64 runners, found $(uname -m)" >&2
+  exit 1
+fi
+
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends build-essential pkg-config python3 xz-utils
 
 export PATH="$HOME/.cargo/bin:$PATH"
-echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+if [[ -n "${GITHUB_PATH:-}" ]]; then
+  echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+fi
 
 if ! command -v rustup > /dev/null; then
   tmp=$(mktemp -d)
