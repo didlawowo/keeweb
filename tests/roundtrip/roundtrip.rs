@@ -596,6 +596,59 @@ fn patch_set_field_keeps_existing_protection() -> Result<(), Box<dyn std::error:
 }
 
 #[test]
+fn invalid_patch_input_is_refused_without_touching_the_vault(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = TestDir::new()?;
+    let source = generated_patch_source(&dir)?;
+    let target = dir.0.join("patch.kdbx");
+    let limits = ReadLimits::default();
+    let original = read(&source, key(), &limits)?;
+    let entry = original.root.entries.first().ok_or("missing entry")?.id;
+    let new_id = [0x75; 16];
+    let invalid_values = [
+        ("   ", false),
+        ("bad\u{1}value", false),
+        ("bad\u{fffd}value", true),
+    ];
+    for (value, protected) in invalid_values {
+        let mut patch = KeepassWriter::new_patch();
+        patch.set_field(entry, "Notes".into(), value.into(), protected);
+        let before = fs::read_dir(&dir.0)?.count();
+        assert!(matches!(
+            KeepassWriter.prepare_patch(&source, key(), &patch, &target, &limits),
+            Err(WriteError::InvalidInput)
+        ));
+        assert!(fs::read(&target)? == source);
+        assert_eq!(fs::read_dir(&dir.0)?.count(), before);
+    }
+    for name in ["bad\u{1}name", "", "   "] {
+        let mut patch = KeepassWriter::new_patch();
+        patch.set_field(entry, name.into(), "fake".into(), false);
+        let before = fs::read_dir(&dir.0)?.count();
+        assert!(matches!(
+            KeepassWriter.prepare_patch(&source, key(), &patch, &target, &limits),
+            Err(WriteError::InvalidInput)
+        ));
+        assert!(fs::read(&target)? == source);
+        assert_eq!(fs::read_dir(&dir.0)?.count(), before);
+    }
+    let mut patch = KeepassWriter::new_patch();
+    patch.create_entry(
+        original.root.id,
+        new_id,
+        vec![("Title".into(), "   ".into(), false)],
+    );
+    let before = fs::read_dir(&dir.0)?.count();
+    assert!(matches!(
+        KeepassWriter.prepare_patch(&source, key(), &patch, &target, &limits),
+        Err(WriteError::InvalidInput)
+    ));
+    assert!(fs::read(&target)? == source);
+    assert_eq!(fs::read_dir(&dir.0)?.count(), before);
+    Ok(())
+}
+
+#[test]
 fn patch_set_field_rejects_unknown_entry() -> Result<(), Box<dyn std::error::Error>> {
     let dir = TestDir::new()?;
     let source = generated_patch_source(&dir)?;

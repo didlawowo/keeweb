@@ -28,6 +28,8 @@ pub enum WriteError {
     MissingField,
     Encoding,
     Verification,
+    /// An edit contains input that the KDBX/XML representation cannot preserve.
+    InvalidInput,
     /// A structural XML path (names only, never field values).
     XmlLoss(String),
     Io,
@@ -41,6 +43,7 @@ impl std::fmt::Display for WriteError {
             Self::MissingField => "KDBX edit target not found",
             Self::Encoding => "KDBX encoding failed",
             Self::Verification => "KDBX verification failed",
+            Self::InvalidInput => "KDBX edit contains input that cannot be preserved",
             Self::XmlLoss(path) => return write!(f, "KDBX XML cannot be preserved: {path}"),
             Self::Io => "KDBX temporary file error",
         })
@@ -173,6 +176,7 @@ fn prepare_changes(
     // Reuse T2's input framing and model bounds before parsing the full
     // representation. T2's upstream decompression limitation still applies.
     let original = read(source, key.clone(), limits).map_err(WriteError::Read)?;
+    validate_group_names(&original.root)?;
     if lossy_protected_group(&original.root) {
         return Err(WriteError::XmlLoss(
             "Entry/String/Value (ambiguous protected UTF-8)".into(),
@@ -182,6 +186,47 @@ fn prepare_changes(
     let bytes = catch_unwind(AssertUnwindSafe(|| encode(source, key, changes, limits)))
         .map_err(|_| WriteError::Encoding)??;
     Candidate::stage(destination, &bytes)
+}
+
+fn xml_char_is_valid(c: char) -> bool {
+    matches!(c, '\t' | '\n' | '\r')
+        || ('\u{20}'..='\u{d7ff}').contains(&c)
+        || ('\u{e000}'..='\u{fffd}').contains(&c)
+        || ('\u{10000}'..='\u{10ffff}').contains(&c)
+}
+
+fn validate_name(name: &str) -> Result<(), WriteError> {
+    if !name.is_empty()
+        && !name.chars().all(|c| c == ' ')
+        && name.chars().all(xml_char_is_valid)
+    {
+        Ok(())
+    } else {
+        Err(WriteError::InvalidInput)
+    }
+}
+
+fn validate_value(value: &str, protected: bool) -> Result<(), WriteError> {
+    if !value.chars().all(xml_char_is_valid)
+        || protected && value.contains('\u{fffd}')
+        || !protected && !value.is_empty() && value.chars().all(|c| c == ' ')
+    {
+        return Err(WriteError::InvalidInput);
+    }
+    Ok(())
+}
+
+fn validate_field(name: &str, value: &str, protected: bool) -> Result<(), WriteError> {
+    validate_name(name)?;
+    validate_value(value, protected)
+}
+
+fn validate_group_names(group: &crate::Group) -> Result<(), WriteError> {
+    validate_name(&group.name)?;
+    for child in &group.groups {
+        validate_group_names(child)?;
+    }
+    Ok(())
 }
 
 fn lossy_protected_entry(entry: &crate::Entry) -> bool {
@@ -216,6 +261,7 @@ fn update_field(
         .get(edit.name)
         .ok_or(WriteError::MissingField)?
         .is_protected();
+    validate_field(edit.name, edit.value, protected)?;
     if protected {
         entry.set_protected(edit.name, edit.value);
     } else {

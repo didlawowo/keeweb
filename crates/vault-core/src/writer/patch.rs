@@ -4,7 +4,9 @@ use std::collections::BTreeSet;
 
 use keepass::Database;
 
-use super::{update_field, xml_guard::PatchGuard, FieldEdit, WriteError};
+use super::{
+    update_field, validate_field, validate_name, xml_guard::PatchGuard, FieldEdit, WriteError,
+};
 use crate::{EntryId, ReadError, ReadLimits};
 
 /// An ordered, all-or-nothing batch of entry operations.
@@ -191,6 +193,7 @@ pub(super) fn apply(
                     .fields
                     .get(name)
                     .map_or(*protected, |field| field.is_protected());
+                validate_field(name, value, protected)?;
                 if protected {
                     target.set_protected(name.as_str(), value.as_str());
                 } else {
@@ -223,6 +226,9 @@ pub(super) fn apply(
                     .map(|candidate| candidate.id())
                     .ok_or(WriteError::MissingField)?;
                 let mut parent = db.group_mut(group_id).ok_or(WriteError::MissingField)?;
+                for (name, value, protected) in fields {
+                    validate_field(name, value, *protected)?;
+                }
                 let mut created = parent
                     .add_entry_with_id(id)
                     .map_err(|_| WriteError::MissingField)?;
