@@ -3,7 +3,6 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use keeweb_desktop::edit::{self, Change, Edit, FieldName};
@@ -17,7 +16,7 @@ const PASSWORD: &str = "synthetic-fixture-only";
 struct TestDir(PathBuf);
 
 impl TestDir {
-    fn generate() -> Self {
+    fn with_fixtures() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let dir = loop {
             let path = std::env::temp_dir().join(format!(
@@ -31,14 +30,15 @@ impl TestDir {
                 Err(error) => panic!("synthetic test directory: {error}"),
             }
         };
-        let generator =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/roundtrip/generate.cjs");
-        assert!(Command::new("node")
-            .arg(generator)
-            .arg(&dir.0)
-            .status()
-            .expect("synthetic roundtrip fixture generator")
-            .success());
+        let source =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fixtures/generated-roundtrip");
+        let entries = fs::read_dir(source).expect(
+            "round-trip fixtures unavailable: generate them first (see fixtures/README.md)",
+        );
+        for entry in entries {
+            let entry = entry.unwrap();
+            fs::copy(entry.path(), dir.0.join(entry.file_name())).unwrap();
+        }
         dir
     }
 
@@ -99,7 +99,7 @@ fn update(session: &mut Session, id: EntryId, field: FieldName, value: &str) {
 
 #[test]
 fn ordered_crud_save_reopen_and_renew_lease() {
-    let dir = TestDir::generate();
+    let dir = TestDir::with_fixtures();
     let path = dir.0.join("patch.kdbx");
     let before = fs::read_dir(&dir.0).unwrap().count();
     let original = read_model(&path);
@@ -210,7 +210,7 @@ fn ordered_crud_save_reopen_and_renew_lease() {
 
 #[test]
 fn xml_loss_preserves_bytes_dirty_journal_and_no_staging() {
-    let dir = TestDir::generate();
+    let dir = TestDir::with_fixtures();
     let path = dir.0.join("patch_unknown.kdbx");
     let original = fs::read(&path).unwrap();
     let before = fs::read_dir(&dir.0).unwrap().count();
@@ -230,7 +230,7 @@ fn xml_loss_preserves_bytes_dirty_journal_and_no_staging() {
 
 #[test]
 fn missing_field_patch_is_not_published_and_stays_dirty() {
-    let dir = TestDir::generate();
+    let dir = TestDir::with_fixtures();
     let path = dir.0.join("patch.kdbx");
     let original = fs::read(&path).unwrap();
     let before = fs::read_dir(&dir.0).unwrap().count();
@@ -251,7 +251,7 @@ fn missing_field_patch_is_not_published_and_stays_dirty() {
 
 #[test]
 fn dirty_idle_can_save_then_releases_lease() {
-    let dir = TestDir::generate();
+    let dir = TestDir::with_fixtures();
     let path = dir.0.join("patch.kdbx");
     let mut session = open(&path);
     let id = session.search("Synthetic title").unwrap()[0];
