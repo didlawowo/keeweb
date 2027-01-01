@@ -119,7 +119,8 @@ def main():
         return
     if args.binary is None or args.origin is None or not ORIGIN.fullmatch(args.origin):
         raise ValueError("--binary and exact --origin (32 letters a-p, optional final /) required")
-    origin = args.origin.removesuffix("/")
+    # Chrome parses allowed_origins as URL patterns: the path is mandatory.
+    origin = args.origin.removesuffix("/") + "/"
     source = args.binary.resolve(strict=True)
     if not source.is_file() or (os.name != "nt" and not os.access(source, os.X_OK)):
         raise ValueError("source must be an executable regular file")

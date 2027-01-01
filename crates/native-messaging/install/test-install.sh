@@ -9,7 +9,7 @@ mkdir -p "$HOME"
 source_binary="$root/synthetic-host"
 printf '#!/bin/sh\nexit 0\n' > "$source_binary"
 chmod +x "$source_binary"
-origin=chrome-extension://abcdefghijklmnopabcdefghijklmnop/
+origin=chrome-extension://abcdefghijklmnopabcdefghijklmnop
 case $(uname -s) in
   Linux) manifest="$HOME/.config/google-chrome/NativeMessagingHosts/com.dc_tech.keeweb.json"; binary="$HOME/.local/lib/keeweb/native-messaging/keeweb-native-host" ;;
   Darwin) manifest="$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.dc_tech.keeweb.json"; binary="$HOME/Library/Application Support/KeeWeb/native-messaging/keeweb-native-host" ;;
@@ -35,14 +35,14 @@ if "$here/install.sh" --binary "$source_binary" --origin '*'; then
 fi
 "$here/install.sh" --dry-run --binary "$source_binary" --origin "$origin"
 [[ -z $(find "$HOME" -mindepth 1 -print) ]]
-for _ in 1 2; do
-  "$here/install.sh" --binary "$source_binary" --origin "$origin"
+for argument in "$origin" "$origin/"; do
+  "$here/install.sh" --binary "$source_binary" --origin "$argument"
   python3 - "$manifest" "$binary" "$origin" <<'PY'
 import json, pathlib, re, sys
 manifest, binary, origin = sys.argv[1:]
 data = json.loads(pathlib.Path(manifest).read_text())
 assert data == dict(name="com.dc_tech.keeweb", description="KeeWeb native host",
-                    path=binary, type="stdio", allowed_origins=[origin.removesuffix("/")])
+                    path=binary, type="stdio", allowed_origins=[origin + "/"])
 assert pathlib.Path(binary).is_absolute()
 assert re.fullmatch(r"[a-z0-9_]+(?:\.[a-z0-9_]+)*", data["name"])
 PY
