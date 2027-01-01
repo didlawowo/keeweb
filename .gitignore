@@ -6,6 +6,7 @@
 
 # Fixtures synthétiques générées (voir fixtures/README.md)
 /fixtures/generated/
+/fixtures/generated-roundtrip/
 node_modules/
 
 # Éditeurs

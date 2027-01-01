@@ -178,15 +178,34 @@ fn export_for_keepassxc() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+// Cases written by tests/roundtrip/generate.cjs.
+const FIXTURES: [&str; 7] = [
+    "patch",
+    "patch_unknown",
+    "representable",
+    "unknown_element",
+    "unknown_attribute",
+    "unknown_custom_data",
+    "lost_value",
+];
+
+// Copy the pre-generated synthetic vaults: tests never start node themselves.
+fn copy_generated(dir: &TestDir) -> Result<(), Box<dyn std::error::Error>> {
+    let source =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/generated-roundtrip");
+    for name in FIXTURES {
+        let file = format!("{name}.kdbx");
+        fs::copy(source.join(&file), dir.0.join(&file)).map_err(|error| {
+            format!("{file} unavailable ({error}): run `node tests/roundtrip/generate.cjs` (see fixtures/README.md)")
+        })?;
+    }
+    Ok(())
+}
+
 #[test]
 fn authenticated_xml_loss_is_rejected() -> Result<(), Box<dyn std::error::Error>> {
     let dir = TestDir::new()?;
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let status = std::process::Command::new("node")
-        .arg(root.join("tests/roundtrip/generate.cjs"))
-        .arg(&dir.0)
-        .status()?;
-    assert!(status.success());
+    copy_generated(&dir)?;
     let limits = ReadLimits::default();
     let writer = KeepassWriter;
     for (name, expected_path) in [
@@ -237,12 +256,7 @@ fn authenticated_xml_loss_is_rejected() -> Result<(), Box<dyn std::error::Error>
 }
 
 fn generated_patch_source(dir: &TestDir) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let status = std::process::Command::new("node")
-        .arg(root.join("tests/roundtrip/generate.cjs"))
-        .arg(&dir.0)
-        .status()?;
-    assert!(status.success());
+    copy_generated(dir)?;
     Ok(fs::read(dir.0.join("patch.kdbx"))?)
 }
 
