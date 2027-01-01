@@ -14,28 +14,25 @@ et les tests node:test sont indépendants. `npm run build` produit `dist/`,
 à charger tel quel (pas de bundler, pas de ressources distantes).
 La CI Rust existante ne lance pas ces commandes ; aucune modification de CI.
 
-## Bloquant d'intégration Chrome — à corriger hors T9
+## Intégration Chrome
 
-La recette ci-dessous décrit le contrat actuel mais ne peut pas aboutir en l'état :
 - Le nom `com.dc_tech.keeweb` retenu dans la PR de contrat #49 est valide pour
   [Chrome Native Messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging#native-messaging-host).
   T9b l'utilise directement dans connectNative ; T12 (#47) doit fournir le
   manifeste d'installation portant exactement ce nom. L'extension ne produit
   pas ce manifeste et n'utilise aucun alias/fallback.
-- Chrome transmet l'origine sous forme d'URL avec slash final
-  (`chrome-extension://<id>/` sur Linux/macOS, cf.
+- Chrome peut transmettre l'origine avec un slash final
+  (`chrome-extension://<id>/`, cf.
   [MDN](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Chrome_incompatibilities)
   et [Chromium](https://chromium.googlesource.com/chromium/src/+/HEAD/chrome/browser/extensions/api/messaging/launch_context.cc),
-  `origin.spec()`). T8 refuse explicitement le slash dans son test
-  `exact_extension_origin`. Le host doit canonicaliser strictement cette
-  représentation vers l'identité appairée, sans accepter de chemin ni de joker.
-  Ne pas contourner en réécrivant argv côté extension.
+  `origin.spec()`). Le host canonicalise cette représentation dans #54, sans
+  accepter de chemin ni de joker. Ne pas réécrire argv côté extension.
 - Le navigateur local de validation est administrativement bloqué
-  (`ERR_BLOCKED_BY_ADMINISTRATOR` sur chrome://extensions/). Le constat ci-dessus
-  est documentaire/code, pas un test de bout en bout exécuté.
+  (`ERR_BLOCKED_BY_ADMINISTRATOR` sur chrome://extensions/). La recette réelle
+  avec un coffre synthétique reste donc à exécuter.
 
-Aucune modification de contrat ni Rust dans T9/T9b. Ne pas fusionner avant
-alignement de T12, résolution du point argv et recette réelle avec un coffre synthétique.
+Dépend de #49, #54 et de l'alignement de T12 (#47). Ne pas fusionner avant ces
+intégrations et la recette réelle.
 
 ## Recette avec le host
 
@@ -46,10 +43,12 @@ alignement de T12, résolution du point argv et recette réelle avec un coffre s
 2. Enregistrer le manifeste Native Messaging selon les chemins Chrome de l'OS :
    name com.dc_tech.keeweb, description KeeWeb native host, path absolu du binaire,
    type stdio, allowed_origins contenant exactement chrome-extension://<id>.
-   Le host et le desktop doivent recevoir KEEWEB_ALLOWED_ORIGIN avec cette même
-   valeur, et être appairés via le mécanisme desktop T7/T8. Si Chrome ne transmet
-   pas l'environnement, démarrer Chrome depuis l'environnement de test ou utiliser
-   un lanceur local de recette qui transmet l'argument d'origine inchangé au host.
+   Le host et le desktop doivent recevoir KEEWEB_ALLOWED_ORIGIN avec la forme
+   canonique sans slash de cette même origine, et être appairés via le mécanisme
+   desktop T7/T8. Le host accepte aussi le slash final transmis par Chrome.
+   Si Chrome ne transmet pas l'environnement, démarrer Chrome depuis
+   l'environnement de test ou utiliser un lanceur local de recette qui transmet
+   l'argument d'origine inchangé au host.
    Ne jamais saisir de jeton dans le navigateur. Les trames u32 en ordre natif
    et argv[1] sont gérés par Chrome.
 3. Démarrer le desktop, ouvrir un coffre synthétique contenant deux entrées
