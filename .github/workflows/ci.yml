@@ -13,7 +13,7 @@ permissions:
 jobs:
   workspace:
     runs-on: arc-runner-keeweb
-    # L'installation des dépendances Tauri via apt varie de 1 à 7 minutes sur un
+    # L'installation des dépendances Tauri via apt a pris de 1 à 7 minutes sur un
     # runner hébergé ; à 9 minutes le job était annulé avant les contrôles.
     timeout-minutes: 20
     steps:
