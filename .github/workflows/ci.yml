@@ -68,7 +68,7 @@ jobs:
         run: cargo audit --file Cargo.lock
       - name: Dependency policy (advisories, licenses, duplicates, sources)
         if: ${{ !cancelled() && (steps.audit.outcome == 'success' || steps.audit.outcome == 'failure') }}
-        run: cargo deny --locked check
+        run: cargo deny --config .cargo/deny.toml --locked check
 
   sbom:
     runs-on: ubuntu-24.04

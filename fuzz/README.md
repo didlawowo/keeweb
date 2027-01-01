@@ -4,7 +4,7 @@ The product workspace remains stable Rust 1.92.0. The fuzz workspace is isolated
 CI uses nightly-2026-11-29 and versioned, SHA-256-verified upstream tool binaries.
 
 The dependency policy is fail-closed: RustSec vulnerabilities, disallowed licenses,
-duplicate versions and unknown sources fail the job. Baseline exceptions in deny.toml are dated and limited to the observed versions;
+duplicate versions and unknown sources fail the job. Baseline exceptions in `.cargo/deny.toml` are dated and limited to the observed versions;
 the non-maintenance advisory has an enforced expiration. The MIT/Apache-2.0
 allowlist and blocking rules for other third-party dependencies remain intact.
 Remediation belongs to the owning business-crate task, not T11.
@@ -24,7 +24,7 @@ Local commands (with Rust and the pinned tools installed):
     cargo clippy --workspace --locked -- -D warnings
     cargo test --workspace --locked
     cargo audit --file Cargo.lock
-    cargo deny --locked check
+    cargo deny --config .cargo/deny.toml --locked check
     cargo cyclonedx --manifest-path Cargo.toml --format json --spec-version 1.5 --all --target all
     python3 fuzz/verify-sbom.py
     python3 fuzz/seed.py
