@@ -40,14 +40,20 @@ pub(crate) fn io_code(error: io::Error) -> ErrorCode {
     }
 }
 
+fn canonical_extension_origin(value: &str) -> Option<&str> {
+    let id = value.strip_prefix("chrome-extension://")?;
+    let id = id.strip_suffix('/').unwrap_or(id);
+    (id.len() == 32 && id.bytes().all(|byte| (b'a'..=b'p').contains(&byte))).then_some(id)
+}
+
 pub(crate) fn allowed_origin(origin: &str, configured: &str) -> bool {
-    origin == configured
-        && origin
-            .strip_prefix("chrome-extension://")
-            .map(|id| id.strip_suffix('/').unwrap_or(id))
-            .is_some_and(|id| {
-                id.len() == 32 && id.bytes().all(|byte| (b'a'..=b'p').contains(&byte))
-            })
+    match (
+        canonical_extension_origin(origin),
+        canonical_extension_origin(configured),
+    ) {
+        (Some(origin), Some(configured)) => origin == configured,
+        _ => false,
+    }
 }
 
 #[cfg(unix)]
