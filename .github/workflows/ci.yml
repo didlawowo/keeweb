@@ -13,9 +13,9 @@ permissions:
 jobs:
   workspace:
     runs-on: arc-runner-keeweb
-    # L'installation des dépendances Tauri via apt a pris de 1 à 7 minutes sur un
-    # runner hébergé ; à 9 minutes le job était annulé avant les contrôles.
-    timeout-minutes: 20
+    # Runner interne à 2 cœurs, sans cache de compilation : l'outillage et les
+    # dépendances Tauri sont installés à chaque job.
+    timeout-minutes: 40
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -23,9 +23,11 @@ jobs:
           persist-credentials: false
       - name: Install pinned Rust toolchain
         run: |
-          rustup toolchain install 1.94.0 --profile minimal --component rustfmt --component clippy
-          rustup show
-          cargo --version
+          bash .github/scripts/setup-rust.sh 1.94.0 --profile minimal --component rustfmt --component clippy
+      - name: Install Node.js for the synthetic fixtures
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "20"
       - name: Install Tauri system dependencies
         run: |
           sudo apt-get update
@@ -54,12 +56,14 @@ jobs:
 
   dependency-policy:
     runs-on: arc-runner-keeweb
-    timeout-minutes: 9
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Install pinned Rust toolchain
+        run: bash .github/scripts/setup-rust.sh 1.94.0 --profile minimal
       - name: Install verified security tools
         run: bash fuzz/ci-install.sh audit deny
       - name: RustSec audit (all vulnerabilities are blocking)
@@ -71,12 +75,14 @@ jobs:
 
   sbom:
     runs-on: arc-runner-keeweb
-    timeout-minutes: 9
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Install pinned Rust toolchain
+        run: bash .github/scripts/setup-rust.sh 1.94.0 --profile minimal
       - name: Install verified CycloneDX tool
         run: bash fuzz/ci-install.sh cyclonedx
       - name: Generate CycloneDX JSON for every workspace member
@@ -94,7 +100,7 @@ jobs:
 
   fuzz-smoke:
     runs-on: arc-runner-keeweb
-    timeout-minutes: 9
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -102,6 +108,8 @@ jobs:
           persist-credentials: false
       - name: Install pinned nightly and verified cargo-fuzz
         run: |
+          bash .github/scripts/setup-rust.sh 1.94.0 --profile minimal --component rustfmt
+          export PATH="$HOME/.cargo/bin:$PATH"
           rustup toolchain install nightly-2026-11-29 --profile minimal
           bash fuzz/ci-install.sh fuzz
       - name: Format fuzz harnesses
