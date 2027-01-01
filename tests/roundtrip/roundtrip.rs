@@ -505,3 +505,110 @@ fn patch_refuses_unrelated_authenticated_xml_loss() -> Result<(), Box<dyn std::e
     assert_eq!(fs::read_dir(&dir.0)?.count(), before);
     Ok(())
 }
+
+#[test]
+fn patch_set_field_adds_missing_fields_before_history() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = TestDir::new()?;
+    let source = generated_patch_source(&dir)?;
+    let target = dir.0.join("patch.kdbx");
+    let limits = ReadLimits::default();
+    let original = read(&source, key(), &limits)?;
+    let entry = original.root.entries.first().ok_or("missing entry")?;
+    let history_len = entry.history.len();
+    assert!(entry
+        .fields
+        .iter()
+        .any(|f| f.name == "Password" && f.value == "current-fake-password" && f.protected));
+    assert!(entry.history.iter().any(|h| h
+        .fields
+        .iter()
+        .any(|f| f.name == "Password" && f.value == "old-fake-password" && f.protected)));
+    assert!(!entry
+        .fields
+        .iter()
+        .any(|f| f.name == "Notes" || f.name == "otp"));
+
+    let mut patch = KeepassWriter::new_patch();
+    patch.set_field(entry.id, "Notes".into(), "fake-custom-value".into(), false);
+    patch.set_field(entry.id, "otp".into(), "not-a-real-password".into(), true);
+    let candidate = KeepassWriter.prepare_patch(&source, key(), &patch, &target, &limits)?;
+    let bytes = fs::read(candidate.path())?;
+    let reopened = read(&bytes, key(), &limits)?;
+    let entry = reopened.root.entries.first().ok_or("missing entry")?;
+    assert!(entry
+        .fields
+        .iter()
+        .any(|f| f.name == "Notes" && f.value == "fake-custom-value" && !f.protected));
+    assert!(entry
+        .fields
+        .iter()
+        .any(|f| f.name == "otp" && f.value == "not-a-real-password" && f.protected));
+    assert!(entry
+        .fields
+        .iter()
+        .any(|f| f.name == "Password" && f.value == "current-fake-password" && f.protected));
+    assert!(entry.history.iter().any(|h| h
+        .fields
+        .iter()
+        .any(|f| f.name == "Password" && f.value == "old-fake-password" && f.protected)));
+    assert_eq!(entry.history.len(), history_len);
+    assert!(fs::read(&target)? == source);
+    Ok(())
+}
+
+#[test]
+fn patch_set_field_keeps_existing_protection() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = TestDir::new()?;
+    let source = generated_patch_source(&dir)?;
+    let target = dir.0.join("patch.kdbx");
+    let limits = ReadLimits::default();
+    let original = read(&source, key(), &limits)?;
+    let entry = original.root.entries.first().ok_or("missing entry")?;
+    let field_count = entry.fields.len();
+    let mut patch = KeepassWriter::new_patch();
+    patch.set_field(
+        entry.id,
+        "Password".into(),
+        "updated-fake-password".into(),
+        false,
+    );
+    patch.set_field(entry.id, "Title".into(), "Updated title".into(), true);
+    let candidate = KeepassWriter.prepare_patch(&source, key(), &patch, &target, &limits)?;
+    let bytes = fs::read(candidate.path())?;
+    let reopened = read(&bytes, key(), &limits)?;
+    let entry = reopened.root.entries.first().ok_or("missing entry")?;
+    assert!(entry
+        .fields
+        .iter()
+        .any(|f| f.name == "Password" && f.value == "updated-fake-password" && f.protected));
+    assert!(entry
+        .fields
+        .iter()
+        .any(|f| f.name == "Title" && f.value == "Updated title" && !f.protected));
+    assert_eq!(
+        entry.fields.iter().filter(|f| f.name == "Password").count(),
+        1
+    );
+    assert_eq!(entry.fields.iter().filter(|f| f.name == "Title").count(), 1);
+    assert_eq!(entry.fields.len(), field_count);
+    assert!(fs::read(&target)? == source);
+    Ok(())
+}
+
+#[test]
+fn patch_set_field_rejects_unknown_entry() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = TestDir::new()?;
+    let source = generated_patch_source(&dir)?;
+    let target = dir.0.join("patch.kdbx");
+    let limits = ReadLimits::default();
+    let mut patch = KeepassWriter::new_patch();
+    patch.set_field([0; 16], "Notes".into(), "fake-custom-value".into(), false);
+    let before = fs::read_dir(&dir.0)?.count();
+    assert!(matches!(
+        KeepassWriter.prepare_patch(&source, key(), &patch, &target, &limits),
+        Err(WriteError::MissingField)
+    ));
+    assert_eq!(fs::read_dir(&dir.0)?.count(), before);
+    assert!(fs::read(&target)? == source);
+    Ok(())
+}

@@ -558,13 +558,40 @@ fn new_entry(id: &[u8; 16], fields: &[(String, String, bool)], times: &keepass::
         leaf("QualityCheck", "True"),
     ];
     for (name, value, protected) in fields {
-        let mut node = leaf("Value", if *protected { "" } else { value.as_str() });
-        if *protected {
-            node.attrs.insert("Protected".into(), "True".into());
-        }
-        children.push(container("String", vec![leaf("Key", name.as_str()), node]));
+        children.push(string_node(name, value, *protected));
     }
     container("Entry", children)
+}
+
+fn string_node(name: &str, value: &str, protected: bool) -> Node {
+    let mut node = leaf("Value", if protected { "" } else { value });
+    if protected {
+        node.attrs.insert("Protected".into(), "True".into());
+    }
+    container("String", vec![leaf("Key", name), node])
+}
+
+fn set_text(entry: &mut Node, name: &str, value: &str) -> Result<()> {
+    let mut fields = entry
+        .children
+        .iter_mut()
+        .filter(|child| child.name == "String" && child_text(child, "Key") == Some(name));
+    let field = fields.next().ok_or(WriteError::MissingField)?;
+    if fields.next().is_some() {
+        return Err(loss("Entry/String"));
+    }
+    let mut values = field
+        .children
+        .iter_mut()
+        .filter(|child| child.name == "Value");
+    let target = values.next().ok_or(WriteError::MissingField)?;
+    if values.next().is_some() {
+        return Err(loss("Entry/String/Value"));
+    }
+    if !protected_flag(target)? {
+        target.text = value.into();
+    }
+    Ok(())
 }
 
 fn apply_op(root: &mut Node, op: &PatchOp, times: Option<&keepass::db::Times>) -> Result<()> {
@@ -572,23 +599,32 @@ fn apply_op(root: &mut Node, op: &PatchOp, times: Option<&keepass::db::Times>) -
         PatchOp::UpdateField { entry, name, value } => {
             let entry =
                 find_live(root, "Entry", &uuid_text(entry)).ok_or(WriteError::MissingField)?;
-            let mut fields = entry.children.iter_mut().filter(|child| {
+            set_text(entry, name, value)?;
+        }
+        PatchOp::SetField {
+            entry,
+            name,
+            value,
+            protected,
+        } => {
+            let entry =
+                find_live(root, "Entry", &uuid_text(entry)).ok_or(WriteError::MissingField)?;
+            let exists = entry.children.iter().any(|child| {
                 child.name == "String" && child_text(child, "Key") == Some(name.as_str())
             });
-            let field = fields.next().ok_or(WriteError::MissingField)?;
-            if fields.next().is_some() {
-                return Err(loss("Entry/String"));
-            }
-            let mut values = field
-                .children
-                .iter_mut()
-                .filter(|child| child.name == "Value");
-            let target = values.next().ok_or(WriteError::MissingField)?;
-            if values.next().is_some() {
-                return Err(loss("Entry/String/Value"));
-            }
-            if !protected_flag(target)? {
-                target.text.clone_from(value);
+            if exists {
+                set_text(entry, name, value)?;
+            } else {
+                // The inner stream cipher reads an entry's strings before its
+                // history: an addition must come before it too.
+                let index = entry
+                    .children
+                    .iter()
+                    .position(|child| child.name == "History")
+                    .unwrap_or(entry.children.len());
+                entry
+                    .children
+                    .insert(index, string_node(name, value, *protected));
             }
         }
         PatchOp::CreateEntry {
