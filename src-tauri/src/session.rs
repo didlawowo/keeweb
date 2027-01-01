@@ -58,9 +58,9 @@ pub fn validate_vault_path(
     let canonical = fs::canonicalize(path).map_err(|_| "invalid_input")?;
     if origin == VaultPathOrigin::Known {
         let listed = known.iter().any(|candidate| {
-            fs::symlink_metadata(candidate).is_ok_and(|metadata| {
-                metadata.is_file() && !metadata.file_type().is_symlink()
-            }) && fs::canonicalize(candidate).is_ok_and(|candidate| candidate == canonical)
+            fs::symlink_metadata(candidate)
+                .is_ok_and(|metadata| metadata.is_file() && !metadata.file_type().is_symlink())
+                && fs::canonicalize(candidate).is_ok_and(|candidate| candidate == canonical)
         });
         if !listed {
             return Err("invalid_input");
@@ -78,10 +78,7 @@ pub fn validate_link(value: &str) -> Result<LinkKind, &'static str> {
     let url = url::Url::parse(value).map_err(|_| "invalid_link")?;
     match url.scheme() {
         "http" | "https" => {
-            if url.host_str().is_none()
-                || !url.username().is_empty()
-                || url.password().is_some()
-            {
+            if url.host_str().is_none() || !url.username().is_empty() || url.password().is_some() {
                 return Err("invalid_link");
             }
             if url.scheme() == "http" {
@@ -570,8 +567,7 @@ mod tests {
 
     impl PolicyDir {
         fn new() -> Self {
-            static NEXT: std::sync::atomic::AtomicU64 =
-                std::sync::atomic::AtomicU64::new(0);
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             loop {
                 let path = std::env::temp_dir().join(format!(
                     "keeweb-path-policy-{}-{}",
@@ -604,11 +600,7 @@ mod tests {
 
         let mut session = Session::default();
         assert_eq!(
-            session.select_vault_strict(
-                outside.clone(),
-                VaultPathOrigin::Known,
-                &[known.clone()],
-            ),
+            session.select_vault_strict(outside.clone(), VaultPathOrigin::Known, &[known.clone()],),
             Err("invalid_input")
         );
         assert_eq!(

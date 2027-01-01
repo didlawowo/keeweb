@@ -228,11 +228,7 @@ fn strict_path_policy_rejects_untrusted_paths_without_writes() {
         Err("invalid_input")
     );
     assert_eq!(
-        session.select_vault_strict(
-            outside.clone(),
-            VaultPathOrigin::Known,
-            &[known.clone()],
-        ),
+        session.select_vault_strict(outside.clone(), VaultPathOrigin::Known, &[known.clone()],),
         Err("invalid_input")
     );
     let missing = dir.0.join("missing.kdbx");
