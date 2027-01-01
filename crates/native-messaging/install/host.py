@@ -119,6 +119,7 @@ def main():
         return
     if args.binary is None or args.origin is None or not ORIGIN.fullmatch(args.origin):
         raise ValueError("--binary and exact --origin (32 letters a-p, optional final /) required")
+    origin = args.origin.removesuffix("/")
     source = args.binary.resolve(strict=True)
     if not source.is_file() or (os.name != "nt" and not os.access(source, os.X_OK)):
         raise ValueError("source must be an executable regular file")
@@ -126,7 +127,7 @@ def main():
     validate_name(data.get("name"))
     if data["name"] != NAME:
         raise ValueError("manifest name does not match configured host name")
-    data.update(path=str(binary), allowed_origins=[args.origin])
+    data.update(path=str(binary), allowed_origins=[origin])
     if args.dry_run:
         print(f"OK: would install {binary} and {manifest}")
         return

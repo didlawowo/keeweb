@@ -51,9 +51,10 @@ le fichier installé s'appelle `keeweb-native-host[.exe]`.
 
 Python 3.9+ et Bash sur Unix (Bash est requis pour pipefail).
 Les scripts ne provisionnent ni ne lisent aucun jeton. L'origine unique fournie
-à `--origin` doit être exactement celle du premier argument envoyé par Chrome,
-avec ou sans slash final selon le client réel ; fournir la même chaîne à
-`KEEWEB_ALLOWED_ORIGIN`. Aucun joker, port, chemin additionnel ou seconde origine.
+à `--origin` doit être une origine Chrome exacte, avec ou sans slash final ;
+l'installateur écrit la forme canonique sans slash dans `allowed_origins` et
+`KEEWEB_ALLOWED_ORIGIN` doit utiliser cette même forme canonique. Aucun joker,
+port, chemin additionnel ou seconde origine.
 
 ```sh
 # ORIGIN est la valeur exacte vérifiée par l'opérateur, pas un secret.
@@ -143,9 +144,9 @@ bash crates/native-messaging/install/test-install.sh
 
 Ce test crée un HOME temporaire (espaces dans le chemin), un exécutable
 synthétique, vérifie la règle Chrome sur le nom retenu et le rejet d'un nom
-avec tiret dans une copie jetable, le refus du joker, le dry-run,
-deux installations avec contrôle JSON et chemin absolu, deux désinstallations,
-et l'absence de fichiers restants. Aucun lancement de Chrome ni accès au coffre
+avec tiret dans une copie jetable, le refus du joker, la canonicalisation du
+slash final, le dry-run, deux installations avec contrôle JSON et chemin
+absolu, deux désinstallations, et l'absence de fichiers restants. Aucun lancement de Chrome ni accès au coffre
 ou au magasin de secrets. Le script fonctionne sur Linux/macOS ; Windows
 nécessite un profil jetable et une recette HKCU distincte.
 

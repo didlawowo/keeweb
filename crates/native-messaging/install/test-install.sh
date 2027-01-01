@@ -42,7 +42,7 @@ import json, pathlib, re, sys
 manifest, binary, origin = sys.argv[1:]
 data = json.loads(pathlib.Path(manifest).read_text())
 assert data == dict(name="com.dc_tech.keeweb", description="KeeWeb native host",
-                    path=binary, type="stdio", allowed_origins=[origin])
+                    path=binary, type="stdio", allowed_origins=[origin.removesuffix("/")])
 assert pathlib.Path(binary).is_absolute()
 assert re.fullmatch(r"[a-z0-9_]+(?:\.[a-z0-9_]+)*", data["name"])
 PY
